@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fino · Finanças com IA</title>
+<meta name="description" content="Organize seus gastos, acompanhe parcelas e assinaturas e converse com uma IA sobre o seu dinheiro. Dados criptografados.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f1e3f'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23cdaa80'/%3E%3C/svg%3E">
+<script src="/js/theme.js"></script>
+<link rel="stylesheet" href="/css/styles.css">
+<link rel="stylesheet" href="/vendor/lenis/lenis.css">
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div id="site">
+<header class="nav"><a class="logo" href="/" aria-label="Fino, início">Fino<em>.</em></a>
+<nav aria-label="Principal"><a href="#recursos" data-go>Recursos</a><a href="#como" data-go>Como funciona</a><a href="#seguranca" data-go>Segurança</a></nav>
+<div class="row"><button class="ib" id="theme" type="button" aria-label="Alternar tema claro e escuro"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-sun"/></svg></button><button class="btn o" type="button" data-open-auth="login">Entrar</button></div></header>
+
+<section id="hero" class="hero dk">
+<div class="hc"><p class="eyebrow">Finanças pessoais com IA</p>
+<h1><span class="ln"><i>Seu dinheiro,</i></span><span class="ln"><i>em uma só</i></span><span class="ln"><i>conversa.</i></span></h1>
+<p class="sub">Organize seus gastos, acompanhe parcelas e assinaturas e deixe agentes avisarem o que merece atenção.</p>
+<div class="row"><a class="btn" href="#cadastro" data-go>Criar conta grátis</a><button class="btn o" type="button" data-open-auth="login">Entrar</button></div>
+<div class="chips"><span><svg class="i" aria-hidden="true"><use href="/icons.svg#i-lock"/></svg>Dados criptografados</span><span><svg class="i" aria-hidden="true"><use href="/icons.svg#i-shield"/></svg>LGPD: exporte ou apague</span><span><svg class="i" aria-hidden="true"><use href="/icons.svg#i-check"/></svg>Nada se move sem a sua aprovação</span></div></div>
+<div class="hv" aria-hidden="true">
+<div class="p3" data-d="18"><div class="ph"><small>Saldo consolidado (exemplo)</small><b class="num">R$ 48.230,15</b><span class="ch" >▲ 2,4% vs. mês anterior</span><div id="sk1"></div>
+<div class="pr"><span class="t"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-food"/></svg></span><span>Restaurante Vila<small>Alimentação</small></span><span>− R$ 148,00</span></div>
+<div class="pr"><span class="t"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-repeat"/></svg></span><span>Streaming<small>Assinatura</small></span><span>− R$ 39,90</span></div>
+<div class="pr"><span class="t"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-in"/></svg></span><span>Salário<small>Entrada</small></span><span>+ R$ 8.200,00</span></div></div></div>
+<div class="fl f1" data-d="40"><span class="t"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-shield"/></svg></span><span>Vigia encontrou<small>cobrança duplicada</small></span></div>
+<div class="fl f2" data-d="55"><span class="t"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-card"/></svg></span><span>R$ 1.980,40<small>fatura vence em 08/12</small></span></div>
+<div class="fl f3" data-d="30"><span class="t"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-chat"/></svg></span><span>“Quanto gastei<small>com restaurantes?”</small></span></div>
+</div></section>
+
+<div class="stats">
+<div class="stat rv"><b><span data-n="256">256</span><em> bits</em></b><small>Criptografia AES-GCM nos seus dados</small></div>
+<div class="stat rv"><b><span data-n="4">4</span></b><small>Agentes prontos para ativar</small></div>
+<div class="stat rv"><b><span data-n="6">6</span><em> meses</em></b><small>De histórico no painel</small></div>
+<div class="stat rv"><b><span data-n="100">100</span><em>%</em></b><small>Dos seus dados exportáveis ou apagáveis</small></div></div>
+
+<section id="recursos" class="sec"><h2 class="rv">Tudo em um só lugar.</h2><p class="lead rv">Uma visão única das suas contas e cartões, com a IA explicando cada número e dizendo de onde veio.</p>
+<div class="gr">
+<div class="cd tl rv"><div class="vz"><div class="mb"><span>Alimentação</span><u data-w="78%"></u></div><div class="mb"><span>Transporte</span><u data-w="46%"></u></div><div class="mb"><span>Assinaturas</span><u data-w="34%"></u></div><div class="mb"><span>Lazer</span><u data-w="58%"></u></div></div><h3>Organizar</h3><p>Gastos, parcelas e assinaturas categorizados sozinhos. Você corrige uma vez e o Fino aprende.</p></div>
+<div class="cd tl rv"><div class="vz"><div class="bb bq">Quanto gastei com restaurantes?</div><div class="bb ba"><i></i><i></i><i></i></div></div><h3>Conversar</h3><p>Pergunte do seu jeito e receba a resposta com um gráfico e a fonte do dado.</p></div>
+<div class="cd tl rv"><div class="vz ag3"><span class="av2 c-gold"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-shield"/></svg></span><span class="av2 c-green"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-doc"/></svg></span><span class="av2 c-ind"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-bolt"/></svg></span></div><h3>Agentes</h3><p>Defina regras em texto livre e receba avisos e resumos. Pause quando quiser.</p></div>
+</div></section>
+
+<section id="como" class="sec"><h2 class="rv">Como funciona.</h2><p class="lead rv">Três passos, sem planilha e sem senha de banco.</p><div class="stp"><div class="line"></div>
+<div class="cd tl rv"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-link"/></svg><div class="n">1</div><h3>Traga suas contas</h3><p>Cadastre contas e cartões, importe o extrato em CSV ou carregue dados de exemplo. A conexão direta com bancos (Open Finance) ainda não está ativa.</p></div>
+<div class="cd tl rv"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-layers"/></svg><div class="n">2</div><h3>Veja tudo organizado</h3><p>Gastos por categoria, vencimentos e alertas, comparados com o mês anterior.</p></div>
+<div class="cd tl rv"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-chat"/></svg><div class="n">3</div><h3>Pergunte e acompanhe</h3><p>Converse com a IA e ative agentes. O Fino não movimenta dinheiro: toda ação que mexe em valores exige a sua aprovação.</p></div></div></section>
+
+<section id="seguranca" class="safe dk"><div class="in"><h2 class="rv serif">Segurança em primeiro lugar.</h2>
+<div class="sg4">
+<div class="sc tl rv"><span class="ico"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-lock"/></svg></span><p>Valores, descrições, estabelecimentos e e-mail são cifrados antes de ir para o banco de dados.</p></div>
+<div class="sc tl rv"><span class="ico"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-key"/></svg></span><p>Uma chave por pessoa. Senhas nunca são guardadas, só uma impressão digital lenta de calcular (scrypt).</p></div>
+<div class="sc tl rv"><span class="ico"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-eye"/></svg></span><p>Os dados vão apenas para o seu painel. O Fino não vende nem compartilha o que você cadastra.</p></div>
+<div class="sc tl rv"><span class="ico"><svg class="i" aria-hidden="true"><use href="/icons.svg#i-shield"/></svg></span><p>LGPD: exporte tudo em JSON ou apague a conta com todos os registros, em poucos toques.</p></div></div>
+<div class="seals rv"><span><svg class="i" aria-hidden="true"><use href="/icons.svg#i-lock"/></svg>AES-256-GCM</span><span><svg class="i" aria-hidden="true"><use href="/icons.svg#i-shield"/></svg>LGPD</span><span><svg class="i" aria-hidden="true"><use href="/icons.svg#i-eye"/></svg>Somente leitura quando o Open Finance chegar</span><span><svg class="i" aria-hidden="true"><use href="/icons.svg#i-key"/></svg>Exclusão da conta em 2 toques</span></div>
+<p class="note">O Fino é um projeto pessoal. Não é banco nem instituição financeira, não guarda dinheiro, não movimenta contas e não oferece recomendação de investimento. As respostas da IA informam, não aconselham.</p></div></section>
+
+<section id="cadastro" class="sec"><div class="cd su rv"><div><h2>Crie sua conta grátis.</h2><p class="lead">Em menos de 2 minutos você vê seus primeiros dados. Use os dados de exemplo para explorar antes de cadastrar os seus.</p></div>
+<form id="su" class="fm" novalidate>
+<label for="nm">Nome</label><input id="nm" name="name" autocomplete="name"><p class="er" id="er-name" role="alert"></p>
+<label for="em">E-mail</label><input id="em" name="email" type="email" inputmode="email" autocomplete="email"><p class="hp">Usamos só para criar o seu acesso. Nada de spam.</p><p class="er" id="er-email" role="alert"></p>
+<label for="pw">Senha</label><input id="pw" name="password" type="password" autocomplete="new-password"><p class="hp">Mínimo de 10 caracteres.</p><p class="er" id="er-pass" role="alert"></p>
+<label class="ckl"><input type="checkbox" id="ck" name="terms"><span>Li os <a href="/termos">Termos de uso</a> e a <a href="/privacidade">Política de Privacidade</a> (LGPD).</span></label><p class="er" id="er-terms" role="alert"></p>
+<button class="btn" type="submit">Criar conta grátis</button></form></div></section>
+<footer class="site"><p><a href="/termos">Termos</a> · <a href="/privacidade">Privacidade</a></p><p>Fino · projeto pessoal em desenvolvimento · os números do celular acima são ilustrativos</p></footer>
+</div>
+
+<dialog id="auth" aria-labelledby="auth-title">
+<form id="auth-form" novalidate>
+<h2 id="auth-title" class="serif">Entrar</h2>
+<div class="tabs" role="tablist"><button type="button" role="tab" data-mode="login" aria-selected="true">Entrar</button><button type="button" role="tab" data-mode="register" aria-selected="false">Criar conta</button></div>
+<div class="form-error" id="auth-error" role="alert" hidden></div>
+<div class="field" id="name-field" hidden><label for="a-name">Nome</label><input id="a-name" name="name" autocomplete="name"><div class="err"></div></div>
+<div class="field"><label for="a-email">E-mail</label><input id="a-email" name="email" type="email" autocomplete="email" required><div class="err"></div></div>
+<div class="field"><label for="a-pass">Senha</label><input id="a-pass" name="password" type="password" minlength="10" autocomplete="current-password" required><small class="muted">Mínimo de 10 caracteres. Seus dados ficam criptografados.</small><div class="err"></div></div>
+<div class="form-actions"><button class="btn o" type="button" id="auth-close">Fechar</button><button class="btn" type="submit" id="auth-submit">Entrar</button></div>
+</form></dialog>
+<noscript><p class="muted">O Fino precisa de JavaScript para funcionar.</p></noscript>
+<script src="/vendor/gsap/gsap.min.js"></script>
+<script src="/vendor/gsap/ScrollTrigger.min.js"></script>
+<script type="module" src="/js/landing.js"></script>
+</body>
+</html>
