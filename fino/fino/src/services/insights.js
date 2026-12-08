@@ -8,7 +8,7 @@ export function overview(db, user) {
   const now = today();
   const cats = new Map(loadCategories(db, user.id).map((c) => [c.id, c]));
   const from = monthStart(addMonths(now, -5));
-   // Compras de outras pessoas no seu cartão não entram nos seus gastos (só na fatura do cartão).
+  // Compras de outras pessoas no seu cartão não entram nos seus gastos (só na fatura do cartão).
   const txs = loadTx(db, user, { from, to: now }).filter((t) => !t.ownerId);
   const months = Array.from({ length: 6 }, (_, i) => addMonths(now, i - 5).slice(0, 7));
   const series = months.map((m) => {

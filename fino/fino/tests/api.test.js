@@ -65,7 +65,8 @@ test('isolamento entre usuários', async () => {
 
 test('parcelamento gera parcelas mensais somando o total', async () => {
   const c = await signup('parcela@teste.com');
-  await c.call('POST', '/api/transactions', { date: '2026-01-31', type: 'expense', amountCents: 10000, merchant: 'TV', installments: 3 });
+  const card = (await c.call('POST', '/api/cards', { kind: 'credit', brand: 'Visa', last4: '1111', limitCents: 100000, closingDay: 8, dueDay: 15 })).body.id;
+  await c.call('POST', '/api/transactions', { date: '2026-01-31', type: 'expense', amountCents: 10000, merchant: 'TV', installments: 3, cardId: card });
   const { body } = await c.call('GET', '/api/transactions');
   const t = body.transactions; assert.equal(t.length, 3);
   assert.equal(t.reduce((s, x) => s + x.amountCents, 0), -10000);
@@ -115,4 +116,39 @@ test('visão geral traz série de saldo e semanas; chat devolve fonte', async ()
   assert.equal(ov.balanceSeries.at(-1), ov.balanceCents);
   const chat = (await c.call('POST', '/api/chat', { message: 'quanto gastei este mês?' })).body;
   assert.ok(chat.source && chat.by);
+});
+
+test('conta, cartão de débito e saldo: lançamentos atualizam o saldo e excluir devolve', async () => {
+  const c = await signup('debito@teste.com');
+  const acc = (await c.call('POST', '/api/accounts', { name: 'Santander', kind: 'checking', balanceCents: 100000 })).body.id;
+  assert.equal((await c.call('POST', '/api/cards', { kind: 'debit', brand: 'Visa', last4: '1234' })).status, 400, 'débito exige conta');
+  const deb = (await c.call('POST', '/api/cards', { kind: 'debit', accountId: acc, brand: 'Visa', last4: '1234' })).body.id;
+  const balance = async () => (await c.call('GET', '/api/accounts')).body.accounts.find((a) => a.id === acc).balanceCents;
+  const gasto = await c.call('POST', '/api/transactions', { date: '2026-12-01', type: 'expense', amountCents: 25000, merchant: 'Mercado', cardId: deb });
+  assert.equal(await balance(), 75000);
+  await c.call('POST', '/api/transactions', { date: '2026-12-02', type: 'income', amountCents: 5000, merchant: 'Pix recebido', accountId: acc });
+  assert.equal(await balance(), 80000);
+  assert.equal((await c.call('DELETE', `/api/transactions/${gasto.body.ids[0]}`)).status, 204);
+  assert.equal(await balance(), 105000);
+  assert.equal((await c.call('PATCH', `/api/accounts/${acc}`, { balanceCents: 123456 })).status, 200);
+  assert.equal(await balance(), 123456);
+  assert.equal((await c.call('POST', '/api/transactions', { date: '2026-12-01', type: 'expense', amountCents: 1000, merchant: 'X', cardId: deb, installments: 3 })).status, 400);
+});
+
+test('dono da compra: compras de outras pessoas ficam na aba delas e fora dos seus gastos', async () => {
+  const c = await signup('pessoas@teste.com');
+  const credit = (await c.call('POST', '/api/cards', { kind: 'credit', brand: 'Visa', last4: '4417', limitCents: 800000, closingDay: 8, dueDay: 15 })).body.id;
+  const lander = (await c.call('POST', '/api/people', { name: 'Lander' })).body.id;
+  assert.equal((await c.call('POST', '/api/people', { name: ' lander ' })).status, 409);
+  const hoje = new Date().toISOString().slice(0, 10);
+  const r = await c.call('POST', '/api/transactions', { date: hoje, type: 'expense', amountCents: 30000, merchant: 'Celular', cardId: credit, ownerId: lander, installments: 3 });
+  assert.equal(r.status, 201); assert.equal(r.body.ids.length, 3);
+  await c.call('POST', '/api/transactions', { date: hoje, type: 'expense', amountCents: 5000, merchant: 'Padaria', cardId: credit });
+  const dele = (await c.call('GET', `/api/transactions?ownerId=${lander}`)).body;
+  assert.equal(dele.total, 3); assert.ok(dele.transactions.every((t) => t.ownerId === lander));
+  assert.equal((await c.call('GET', '/api/transactions?ownerId=me')).body.total, 1);
+  assert.equal((await c.call('GET', '/api/overview')).body.monthExpenseCents, 5000, 'só o seu gasto entra no mês');
+  assert.equal((await c.call('POST', '/api/transactions', { date: hoje, type: 'expense', amountCents: 100, merchant: 'Y', ownerId: lander })).status, 400);
+  assert.equal((await c.call('DELETE', `/api/people/${lander}`)).status, 400, 'pessoa com compras não é removida');
+  assert.ok(!JSON.stringify(db.prepare('SELECT * FROM people').all()).includes('Lander'), 'nome cifrado');
 });

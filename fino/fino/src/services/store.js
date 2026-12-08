@@ -85,8 +85,8 @@ export function insertTransaction(db, user, input) {
   const base = Math.trunc(total / n);
   const remainder = total - base * n; // sobra de centavos vai para a primeira parcela
   const ins = db.prepare(`INSERT INTO transactions (id, user_id, account_id, card_id, category_id, occurred_on, amount_enc,
-  description_enc, merchant_enc, merchant_key, notes_enc, installment_group, installment_no, installments_total, owner_id, balance_applied)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    description_enc, merchant_enc, merchant_key, notes_enc, installment_group, installment_no, installments_total, owner_id, balance_applied)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const ids = [];
   db.transaction(() => {
     for (let i = 0; i < n; i++) {
@@ -99,10 +99,11 @@ export function insertTransaction(db, user, input) {
         codec.enc(input.notes ?? null, 'transactions', 'notes', tid),
         group, group ? i + 1 : null, group ? n : null, input.ownerId ?? null, applyBalance ? 1 : 0);
     }
-      if (applyBalance) adjustAccountBalance(db, user, input.accountId, total);
+    if (applyBalance) adjustAccountBalance(db, user, input.accountId, total);
   })();
   return ids;
 }
+
 /** Soma (ou subtrai) centavos do saldo da conta, mantendo o saldo cifrado. */
 export function adjustAccountBalance(db, user, accountId, deltaCents) {
   const row = db.prepare('SELECT balance_enc FROM accounts WHERE id = ? AND user_id = ?').get(accountId, user.id);

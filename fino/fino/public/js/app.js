@@ -5,7 +5,7 @@ import { reduced, spark, initHover, toggleTheme, toast as undoToast } from './fx
 const $ = (s) => document.querySelector(s);
 const state = { categories: [], accounts: [], cards: [], people: [], user: { name: '', email: '' }, q: '' };
 const NAV = [['overview', 'home', 'Início'], ['chat', 'chat', 'Chat'], ['transactions', 'list', 'Transações'], ['recurring', 'repeat', 'Parcelas e assinaturas'], ['categories', 'tag', 'Categorias'],
-  ['agents', 'bolt', 'Agentes'], ['tasks', 'task', 'Tarefas', true],['cards', 'card', 'Cartões'], ['people', 'user', 'Pessoas no cartão'],, ['invest', 'trend', 'Investimentos', true], ['connections', 'link', 'Conexões'], null, ['account', 'user', 'Conta'], ['help', 'help', 'Ajuda']];
+  ['agents', 'bolt', 'Agentes'], ['tasks', 'task', 'Tarefas', true], ['cards', 'card', 'Cartões'], ['people', 'user', 'Pessoas no cartão'], ['invest', 'trend', 'Investimentos', true], ['connections', 'link', 'Conexões'], null, ['account', 'user', 'Conta'], ['help', 'help', 'Ajuda']];
 const TITLES = Object.fromEntries(NAV.filter(Boolean).map(([k, , l]) => [k, l]));
 const CAT_ICON = { Mercado: 'cart', 'Alimentação': 'food', Transporte: 'car', Moradia: 'house', Assinaturas: 'repeat', 'Saúde': 'heart', Lazer: 'game', 'Educação': 'book', Compras: 'bag', Outros: 'tag', Renda: 'in' };
 const catOf = (id) => state.categories.find((c) => c.id === id);
@@ -201,9 +201,9 @@ const screens = {
   },
 
   async transactions() {
-    const f = { q: state.q, categoryId: '', ownerId: '', from: '', to: '', offset: 0 };
+    const f = { q: state.q, categoryId: '', ownerId: '', from: '', to: '', offset: 0 }; state.q = ''; const LIMIT = 50;
     const body = h('tbody'); const more = h('button', { class: 'btn o sm', hidden: true }, 'Carregar mais'); const info = h('p', { class: 'sync' });
-    const qs = (offset, limit) => { const p = new URLSearchParams({ limit, offset }); for (const k of ['q', 'categoryId','ownerId', 'from', 'to']) if (f[k]) p.set(k, f[k]); return p; };
+    const qs = (offset, limit) => { const p = new URLSearchParams({ limit, offset }); for (const k of ['q', 'categoryId', 'ownerId', 'from', 'to']) if (f[k]) p.set(k, f[k]); return p; };
     const load = async (reset) => {
       if (reset) { f.offset = 0; body.replaceChildren(); }
       const r = await api.get(`/transactions?${qs(f.offset, LIMIT)}`); r.transactions.forEach((t) => body.append(row(t)));
@@ -227,7 +227,7 @@ const screens = {
       } catch (e) { toast(e.message, 'error'); }
     };
     await load(true); more.addEventListener('click', () => load(false));
-    return h('div', { class: 'tools' }, search, catSel, state.people.length ? ownSel : null, from, to, h('button', { class: 'btn sm', onclick: () => addTransaction().then((ok) => ok && reload()) }, 'Nova transação'), h('button', { class: 'btn o sm', onclick: importCsv }, 'Importar CSV'), h('button', { class: 'btn o sm', onclick: exportCsv }, 'Exportar CSV')),
+    return h('div', {}, h('div', { class: 'tools' }, search, catSel, state.people.length ? ownSel : null, from, to, h('button', { class: 'btn sm', onclick: () => addTransaction().then((ok) => ok && reload()) }, 'Nova transação'), h('button', { class: 'btn o sm', onclick: importCsv }, 'Importar CSV'), h('button', { class: 'btn o sm', onclick: exportCsv }, 'Exportar CSV')),
       h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Data'), h('th', {}, 'Descrição'), h('th', {}, 'Categoria'), h('th', { class: 'n2' }, 'Valor'), h('th', {}))), body)), info, more);
   },
 
@@ -258,7 +258,7 @@ const screens = {
   async tasks() { return soon('Tarefas', 'Aqui ficarão as tarefas que o Fino executa por você, com progresso, arquivos gerados e cartões de aprovação como o do Início. Hoje o Fino só lê os seus dados e responde no chat. Nada é executado sem a sua aprovação.', 'task'); },
   async invest() { return soon('Investimentos', 'Saldo, rendimento e simulação de produtos chegam aqui. O Fino informa números e prazos; não recomenda compra ou venda de investimentos, e toda aplicação ou resgate pedirá a sua confirmação.', 'trend'); },
 
-    async cards() {
+  async cards() {
     const [{ cards }, { accounts }] = await Promise.all([api.get('/cards'), api.get('/accounts')]); state.cards = cards; state.accounts = accounts;
     const KIND = { checking: 'Conta corrente', savings: 'Poupança', credit_card: 'Cartão', investment: 'Investimento' };
     const accName = (id) => accounts.find((a) => a.id === id)?.name ?? 'sem conta';
@@ -364,7 +364,7 @@ async function go(name, push = true) {
 }
 const navBtn = ([k, icon, label, isSoon]) => h('button', { class: 'nv', 'data-v': k, onclick: () => go(k) }, I(icon), label, isSoon && h('span', { class: 'soon' }, 'em breve'));
 $('#nv').append(...NAV.map((n) => (n ? navBtn(n) : h('hr'))));
-const MORE = ['cards', 'invest', 'people', 'recurring', 'categories', 'tasks', 'connections', 'account', 'help'];
+const MORE = ['cards', 'people', 'invest', 'recurring', 'categories', 'tasks', 'connections', 'account', 'help'];
 $('#bn').append(...[['overview', 'home', 'Início'], ['transactions', 'list', 'Transações'], ['chat', 'chat', 'Chat', 'c'], ['agents', 'bolt', 'Agentes']].map(([k, i, l, c]) => h('button', { 'data-v': k, class: c, onclick: () => go(k) }, I(i), l)),
   h('button', { onclick: () => { const dlg = h('dialog', {}, h('div', { class: 'box' }, h('h2', { class: 'serif' }, 'Mais'), h('div', { class: 'more-list' }, MORE.map((k) => { const n = NAV.find((x) => x && x[0] === k); return h('button', { onclick: () => { dlg.close(); go(k); } }, I(n[1]), n[2]); })), h('div', { class: 'form-actions' }, h('button', { class: 'btn o', onclick: () => dlg.close() }, 'Fechar')))); dlg.addEventListener('close', () => dlg.remove()); document.body.append(dlg); dlg.showModal(); } }, I('dots'), 'Mais'));
 addEventListener('popstate', () => go(location.hash.slice(1), false));

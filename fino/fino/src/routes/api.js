@@ -46,12 +46,6 @@ export function apiRoutes(db) {
     res.setHeader('Content-Disposition', 'attachment; filename="meus-dados.json"');
     res.json({ exportedAt: new Date().toISOString(), accounts: loadAccounts(db, u), categories: loadCategories(db, u.id), transactions: loadTx(db, u) });
   });
-    r.patch('/accounts/:id', validate(z.object({ name: z.string().trim().min(1).max(60).optional(), balanceCents: z.number().int().optional() })), (req, res) => {
-    const a = owned('accounts', req.params.id, req.user.id); const { name, balanceCents } = req.valid.body; const c = req.user.codec;
-    if (name !== undefined) db.prepare('UPDATE accounts SET name_enc = ? WHERE id = ?').run(c.enc(name, 'accounts', 'name', a.id), a.id);
-    if (balanceCents !== undefined) db.prepare('UPDATE accounts SET balance_enc = ? WHERE id = ?').run(c.enc(balanceCents, 'accounts', 'balance', a.id), a.id);
-    res.json({ ok: true });
-  });
   r.delete('/me', (req, res) => {
     db.prepare('DELETE FROM users WHERE id = ?').run(req.user.id); // cascata remove todos os dados
     res.clearCookie(COOKIE).status(204).end();
@@ -72,9 +66,15 @@ export function apiRoutes(db) {
       .run(aid, req.user.id, kind, c.enc(name, 'accounts', 'name', aid), c.enc(balanceCents, 'accounts', 'balance', aid));
     res.status(201).json({ id: aid });
   });
+  r.patch('/accounts/:id', validate(z.object({ name: z.string().trim().min(1).max(60).optional(), balanceCents: z.number().int().optional() })), (req, res) => {
+    const a = owned('accounts', req.params.id, req.user.id); const { name, balanceCents } = req.valid.body; const c = req.user.codec;
+    if (name !== undefined) db.prepare('UPDATE accounts SET name_enc = ? WHERE id = ?').run(c.enc(name, 'accounts', 'name', a.id), a.id);
+    if (balanceCents !== undefined) db.prepare('UPDATE accounts SET balance_enc = ? WHERE id = ?').run(c.enc(balanceCents, 'accounts', 'balance', a.id), a.id);
+    res.json({ ok: true });
+  });
   r.delete('/accounts/:id', (req, res) => { owned('accounts', req.params.id, req.user.id); db.prepare('DELETE FROM accounts WHERE id = ?').run(req.params.id); res.status(204).end(); });
   r.get('/cards', (req, res) => res.json({ cards: cards(db, req.user) }));
-    r.post('/cards', validate(z.object({ kind: z.enum(['credit', 'debit']).default('credit'), accountId: z.string().nullish(), brand: z.string().trim().min(1).max(30), last4: z.string().regex(/^\d{4}$/, 'Use os 4 últimos dígitos.'),
+  r.post('/cards', validate(z.object({ kind: z.enum(['credit', 'debit']).default('credit'), accountId: z.string().nullish(), brand: z.string().trim().min(1).max(30), last4: z.string().regex(/^\d{4}$/, 'Use os 4 últimos dígitos.'),
     limitCents: z.number().int().min(0).default(0), closingDay: z.number().int().min(1).max(31).default(1), dueDay: z.number().int().min(1).max(31).default(1) })), (req, res) => {
     const b = req.valid.body; const cid = id(); const c = req.user.codec;
     if (b.kind === 'debit' && !b.accountId) throw badRequest('Escolha a conta do cartão de débito.');
@@ -148,7 +148,7 @@ export function apiRoutes(db) {
     })();
     res.json({ ok: true });
   });
-   r.delete('/transactions/:id', (req, res) => {
+  r.delete('/transactions/:id', (req, res) => {
     const row = owned('transactions', req.params.id, req.user.id);
     db.transaction(() => {
       if (row.balance_applied && row.account_id) adjustAccountBalance(db, req.user, row.account_id, -req.user.codec.dec(row.amount_enc, 'transactions', 'amount', row.id));
