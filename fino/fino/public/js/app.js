@@ -1,11 +1,12 @@
 import { api } from './api.js';
 import { h, I, brl, fmtDate, ddmm, parseMoney, toast, formDialog, confirmDialog, infoDialog, errorPanel } from './ui.js';
 import { reduced, spark, initHover, toggleTheme, toast as undoToast } from './fx.js';
+import { investScreen } from './invest.js';
 
 const $ = (s) => document.querySelector(s);
 const state = { categories: [], accounts: [], cards: [], people: [], user: { name: '', email: '' }, q: '' };
 const NAV = [['overview', 'home', 'Início'], ['chat', 'chat', 'Chat'], ['transactions', 'list', 'Transações'], ['recurring', 'repeat', 'Parcelas e assinaturas'], ['categories', 'tag', 'Categorias'],
-  ['agents', 'bolt', 'Agentes'], ['tasks', 'task', 'Tarefas', true], ['cards', 'card', 'Cartões'], ['people', 'user', 'Pessoas no cartão'], ['invest', 'trend', 'Investimentos', true], ['connections', 'link', 'Conexões'], null, ['account', 'user', 'Conta'], ['help', 'help', 'Ajuda']];
+  ['agents', 'bolt', 'Agentes'], ['tasks', 'task', 'Tarefas', true], ['cards', 'card', 'Cartões'], ['people', 'user', 'Pessoas no cartão'], ['invest', 'trend', 'Investimentos'], ['connections', 'link', 'Conexões'], null, ['account', 'user', 'Conta'], ['help', 'help', 'Ajuda']];
 const TITLES = Object.fromEntries(NAV.filter(Boolean).map(([k, , l]) => [k, l]));
 const CAT_ICON = { Mercado: 'cart', 'Alimentação': 'food', Transporte: 'car', Moradia: 'house', Assinaturas: 'repeat', 'Saúde': 'heart', Lazer: 'game', 'Educação': 'book', Compras: 'bag', Outros: 'tag', Renda: 'in' };
 const catOf = (id) => state.categories.find((c) => c.id === id);
@@ -256,7 +257,7 @@ const screens = {
   },
 
   async tasks() { return soon('Tarefas', 'Aqui ficarão as tarefas que o Fino executa por você, com progresso, arquivos gerados e cartões de aprovação como o do Início. Hoje o Fino só lê os seus dados e responde no chat. Nada é executado sem a sua aprovação.', 'task'); },
-  async invest() { return soon('Investimentos', 'Saldo, rendimento e simulação de produtos chegam aqui. O Fino informa números e prazos; não recomenda compra ou venda de investimentos, e toda aplicação ou resgate pedirá a sua confirmação.', 'trend'); },
+  async invest() { return investScreen({ reload: () => go('invest', false), refs }); },
 
   async cards() {
     const [{ cards }, { accounts }] = await Promise.all([api.get('/cards'), api.get('/accounts')]); state.cards = cards; state.accounts = accounts;

@@ -1,0 +1,12 @@
+.ledger.l4 { grid-template-columns: repeat(4, 1fr); }
+.simgrid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin: 12px 0; }
+.simgrid .field select:disabled, .simgrid .field input:disabled { opacity: .6; }
+dl.sum { display: grid; grid-template-columns: auto 1fr; gap: 10px 20px; font-size: 15px; margin: 4px 0; }
+dl.sum dt { color: var(--i2); } dl.sum dd { margin: 0; text-align: right; }
+.warn { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--wn); border-radius: 12px; color: var(--wn); font-size: 14px; }
+.warn .i { margin-top: 3px; }
+.tabs-w { max-width: 420px; }
+.sync .btn { margin-left: 6px; }
+@media (max-width: 900px) { .ledger.l4 { grid-template-columns: 1fr 1fr; } dl.sum { grid-template-columns: 1fr; } dl.sum dd { text-align: left; } }
+.ledger.l4 .big { font-size: clamp(20px, 2vw, 26px); overflow-wrap: anywhere; }
+.simgrid { align-items: start; }
