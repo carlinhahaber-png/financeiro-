@@ -39,7 +39,7 @@ export function runAgents(db, user) {
   const now = today();
   const rows = db.prepare('SELECT * FROM agents WHERE user_id = ? AND enabled = 1').all(user.id);
   if (!rows.length) return 0;
-  const recent = loadTx(db, user, { from: addMonths(now, -2), to: now });
+  const recent = loadTx(db, user, { from: addMonths(now, -2), to: now }).filter((t) => !t.ownerId);
   let created = 0;
   for (const row of rows) {
     const cfg = user.codec.dec(row.config_enc, 'agents', 'config', row.id);

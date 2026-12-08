@@ -2,8 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { validate } from '../middleware/validate.js';
 import { COOKIE } from '../middleware/auth.js';
-import { notFound, badRequest } from '../utils/errors.js';
-import { id, loadTx, loadCategories, loadAccounts, insertTransaction, merchantKey, categorize } from '../services/store.js';
+import { notFound, badRequest, conflict } from '../utils/errors.js';
+import { blindIndex } from '../crypto/vault.js';
+import { id, loadTx, loadCategories, loadAccounts, loadPeople, insertTransaction, adjustAccountBalance, merchantKey, categorize } from '../services/store.js';
 import { overview, subscriptions, installments, cards } from '../services/insights.js';
 import { runAgents, BUILTINS, customConfig } from '../services/agents.js';
 import { answer } from '../services/chat.js';
@@ -14,11 +15,11 @@ const cents = z.number().int().min(1).max(100_000_000_000);
 const txCreate = z.object({
   date, type: z.enum(['expense', 'income']), amountCents: cents,
   merchant: z.string().trim().min(1).max(120), description: z.string().trim().max(240).optional(),
-  categoryId: z.string().nullish(), accountId: z.string().nullish(), cardId: z.string().nullish(),
+  categoryId: z.string().nullish(), accountId: z.string().nullish(), cardId: z.string().nullish(), ownerId: z.string().nullish(),
   notes: z.string().max(1000).nullish(), installments: z.number().int().min(1).max(60).optional(),
 });
 const txQuery = z.object({
-  from: date.optional(), to: date.optional(), categoryId: z.string().optional(), q: z.string().max(80).optional(),
+  from: date.optional(), to: date.optional(), categoryId: z.string().optional(), ownerId: z.string().optional(), q: z.string().max(80).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50), offset: z.coerce.number().int().min(0).default(0),
 });
 const norm = (s) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
@@ -45,6 +46,12 @@ export function apiRoutes(db) {
     res.setHeader('Content-Disposition', 'attachment; filename="meus-dados.json"');
     res.json({ exportedAt: new Date().toISOString(), accounts: loadAccounts(db, u), categories: loadCategories(db, u.id), transactions: loadTx(db, u) });
   });
+    r.patch('/accounts/:id', validate(z.object({ name: z.string().trim().min(1).max(60).optional(), balanceCents: z.number().int().optional() })), (req, res) => {
+    const a = owned('accounts', req.params.id, req.user.id); const { name, balanceCents } = req.valid.body; const c = req.user.codec;
+    if (name !== undefined) db.prepare('UPDATE accounts SET name_enc = ? WHERE id = ?').run(c.enc(name, 'accounts', 'name', a.id), a.id);
+    if (balanceCents !== undefined) db.prepare('UPDATE accounts SET balance_enc = ? WHERE id = ?').run(c.enc(balanceCents, 'accounts', 'balance', a.id), a.id);
+    res.json({ ok: true });
+  });
   r.delete('/me', (req, res) => {
     db.prepare('DELETE FROM users WHERE id = ?').run(req.user.id); // cascata remove todos os dados
     res.clearCookie(COOKIE).status(204).end();
@@ -67,13 +74,29 @@ export function apiRoutes(db) {
   });
   r.delete('/accounts/:id', (req, res) => { owned('accounts', req.params.id, req.user.id); db.prepare('DELETE FROM accounts WHERE id = ?').run(req.params.id); res.status(204).end(); });
   r.get('/cards', (req, res) => res.json({ cards: cards(db, req.user) }));
-  r.post('/cards', validate(z.object({ accountId: z.string().nullish(), brand: z.string().trim().min(1).max(30), last4: z.string().regex(/^\d{4}$/, 'Use os 4 últimos dígitos.'),
-    limitCents: z.number().int().min(0), closingDay: z.number().int().min(1).max(31), dueDay: z.number().int().min(1).max(31) })), (req, res) => {
+    r.post('/cards', validate(z.object({ kind: z.enum(['credit', 'debit']).default('credit'), accountId: z.string().nullish(), brand: z.string().trim().min(1).max(30), last4: z.string().regex(/^\d{4}$/, 'Use os 4 últimos dígitos.'),
+    limitCents: z.number().int().min(0).default(0), closingDay: z.number().int().min(1).max(31).default(1), dueDay: z.number().int().min(1).max(31).default(1) })), (req, res) => {
     const b = req.valid.body; const cid = id(); const c = req.user.codec;
+    if (b.kind === 'debit' && !b.accountId) throw badRequest('Escolha a conta do cartão de débito.');
     if (b.accountId) owned('accounts', b.accountId, req.user.id);
-    db.prepare('INSERT INTO cards (id, user_id, account_id, brand, last4_enc, limit_enc, closing_day, due_day) VALUES (?,?,?,?,?,?,?,?)')
-      .run(cid, req.user.id, b.accountId ?? null, b.brand, c.enc(b.last4, 'cards', 'last4', cid), c.enc(b.limitCents, 'cards', 'limit', cid), b.closingDay, b.dueDay);
+    db.prepare('INSERT INTO cards (id, user_id, account_id, kind, brand, last4_enc, limit_enc, closing_day, due_day) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(cid, req.user.id, b.accountId ?? null, b.kind, b.brand, c.enc(b.last4, 'cards', 'last4', cid), c.enc(b.limitCents, 'cards', 'limit', cid), b.closingDay, b.dueDay);
     res.status(201).json({ id: cid });
+  });
+
+  // Pessoas que usam o seu cartão (cada uma tem a sua aba de compras)
+  r.get('/people', (req, res) => res.json({ people: loadPeople(db, req.user) }));
+  r.post('/people', validate(z.object({ name: z.string().trim().min(1, 'Informe o nome.').max(60) })), (req, res) => {
+    const { name } = req.valid.body; const key = blindIndex(name, 'person'); const pid = id();
+    if (db.prepare('SELECT 1 FROM people WHERE user_id = ? AND name_key = ?').get(req.user.id, key)) throw conflict('Essa pessoa já está cadastrada.');
+    db.prepare('INSERT INTO people (id, user_id, name_key, name_enc) VALUES (?,?,?,?)').run(pid, req.user.id, key, req.user.codec.enc(name, 'people', 'name', pid));
+    res.status(201).json({ id: pid });
+  });
+  r.delete('/people/:id', (req, res) => {
+    const p = owned('people', req.params.id, req.user.id);
+    const n = db.prepare('SELECT COUNT(*) AS n FROM transactions WHERE owner_id = ?').get(p.id).n;
+    if (n) throw badRequest(`Essa pessoa tem ${n} compras registradas. Exclua as compras antes de remover a pessoa.`);
+    db.prepare('DELETE FROM people WHERE id = ?').run(p.id); res.status(204).end();
   });
 
   // Categorias
@@ -87,17 +110,23 @@ export function apiRoutes(db) {
 
   // Transações
   r.get('/transactions', validate(txQuery, 'query'), (req, res) => {
-    const { from, to, categoryId, q, limit, offset } = req.valid.query;
+    const { from, to, categoryId, ownerId, q, limit, offset } = req.valid.query;
     let list = loadTx(db, req.user, { from, to, categoryId });
+    if (ownerId) list = list.filter((t) => (ownerId === 'me' ? !t.ownerId : t.ownerId === ownerId));
     if (q) { const n = norm(q); list = list.filter((t) => norm(`${t.merchant} ${t.description}`).includes(n)); }
     res.json({ total: list.length, transactions: list.slice(offset, offset + limit).map(({ merchantKey: _k, ...t }) => t) });
   });
   r.post('/transactions', validate(txCreate), (req, res) => {
-    const b = req.valid.body;
+    const b = req.valid.body; let { accountId, cardId } = b;
     if (b.categoryId) owned('categories', b.categoryId, req.user.id);
-    if (b.accountId) owned('accounts', b.accountId, req.user.id);
-    if (b.cardId) owned('cards', b.cardId, req.user.id);
-    const ids = insertTransaction(db, req.user, { ...b, description: b.description || b.merchant, amountCents: b.type === 'expense' ? -b.amountCents : b.amountCents });
+    const card = cardId ? owned('cards', cardId, req.user.id) : null;
+    if (card?.kind === 'debit' && card.account_id) accountId = card.account_id; // débito sai da conta do cartão
+    if (accountId) owned('accounts', accountId, req.user.id);
+    const credit = card?.kind === 'credit';
+    if (b.ownerId) { owned('people', b.ownerId, req.user.id); if (!credit) throw badRequest('O dono da compra só vale para compras no cartão de crédito.'); }
+    if ((b.installments ?? 1) > 1 && !credit) throw badRequest('Parcelamento só vale para compras no cartão de crédito.');
+    const ids = insertTransaction(db, req.user, { ...b, accountId, cardId, description: b.description || b.merchant,
+      amountCents: b.type === 'expense' ? -b.amountCents : b.amountCents, adjustBalance: !!accountId && !credit });
     const alerts = runAgents(db, req.user);
     res.status(201).json({ ids, newNotifications: alerts });
   });
@@ -119,7 +148,14 @@ export function apiRoutes(db) {
     })();
     res.json({ ok: true });
   });
-  r.delete('/transactions/:id', (req, res) => { owned('transactions', req.params.id, req.user.id); db.prepare('DELETE FROM transactions WHERE id = ?').run(req.params.id); res.status(204).end(); });
+   r.delete('/transactions/:id', (req, res) => {
+    const row = owned('transactions', req.params.id, req.user.id);
+    db.transaction(() => {
+      if (row.balance_applied && row.account_id) adjustAccountBalance(db, req.user, row.account_id, -req.user.codec.dec(row.amount_enc, 'transactions', 'amount', row.id));
+      db.prepare('DELETE FROM transactions WHERE id = ?').run(row.id);
+    })();
+    res.status(204).end();
+  });
 
   // Visão geral, parcelamentos, assinaturas
   r.get('/overview', (req, res) => res.json(overview(db, req.user)));

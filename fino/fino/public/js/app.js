@@ -3,9 +3,9 @@ import { h, I, brl, fmtDate, ddmm, parseMoney, toast, formDialog, confirmDialog,
 import { reduced, spark, initHover, toggleTheme, toast as undoToast } from './fx.js';
 
 const $ = (s) => document.querySelector(s);
-const state = { categories: [], accounts: [], cards: [], user: { name: '', email: '' }, q: '' };
+const state = { categories: [], accounts: [], cards: [], people: [], user: { name: '', email: '' }, q: '' };
 const NAV = [['overview', 'home', 'Início'], ['chat', 'chat', 'Chat'], ['transactions', 'list', 'Transações'], ['recurring', 'repeat', 'Parcelas e assinaturas'], ['categories', 'tag', 'Categorias'],
-  ['agents', 'bolt', 'Agentes'], ['tasks', 'task', 'Tarefas', true], ['cards', 'card', 'Cartões'], ['invest', 'trend', 'Investimentos', true], ['connections', 'link', 'Conexões'], null, ['account', 'user', 'Conta'], ['help', 'help', 'Ajuda']];
+  ['agents', 'bolt', 'Agentes'], ['tasks', 'task', 'Tarefas', true],['cards', 'card', 'Cartões'], ['people', 'user', 'Pessoas no cartão'],, ['invest', 'trend', 'Investimentos', true], ['connections', 'link', 'Conexões'], null, ['account', 'user', 'Conta'], ['help', 'help', 'Ajuda']];
 const TITLES = Object.fromEntries(NAV.filter(Boolean).map(([k, , l]) => [k, l]));
 const CAT_ICON = { Mercado: 'cart', 'Alimentação': 'food', Transporte: 'car', Moradia: 'house', Assinaturas: 'repeat', 'Saúde': 'heart', Lazer: 'game', 'Educação': 'book', Compras: 'bag', Outros: 'tag', Renda: 'in' };
 const catOf = (id) => state.categories.find((c) => c.id === id);
@@ -20,8 +20,8 @@ const pctChip = (now, before, upIsBad, label) => {
 };
 
 async function refs() {
-  const [c, a, k] = await Promise.all([api.get('/categories'), api.get('/accounts'), api.get('/cards')]);
-  Object.assign(state, { categories: c.categories, accounts: a.accounts, cards: k.cards });
+  const [c, a, k, p] = await Promise.all([api.get('/categories'), api.get('/accounts'), api.get('/cards'), api.get('/people')]);
+  Object.assign(state, { categories: c.categories, accounts: a.accounts, cards: k.cards, people: p.people });
 }
 const table = (heads, rows, empty) => rows.length
   ? h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(([t, r]) => h('th', { class: r ? 'n2' : '' }, t)))), h('tbody', {}, rows)))
@@ -41,16 +41,28 @@ function bad(field, message) { const e = new Error(message); e.details = [{ fiel
 const sel = (name, label, options, extra = {}) => ({ name, label, type: 'select', options, ...extra });
 
 function addTransaction() {
+  const accs = state.accounts.filter((a) => a.kind === 'checking' || a.kind === 'savings');
+  const sources = [{ value: '', label: 'Sem conta (só registrar)' },
+    ...accs.map((a) => ({ value: `a:${a.id}`, label: `Conta: ${a.name} (${brl(a.balanceCents)})` })),
+    ...state.cards.map((c) => ({ value: `c:${c.id}`, label: `${c.kind === 'debit' ? 'Débito' : 'Crédito'} •••• ${c.last4} (${c.brand})` }))];
   return formDialog({ title: 'Nova transação', submitLabel: 'Adicionar', fields: [
     sel('type', 'Tipo', [{ value: 'expense', label: 'Gasto' }, { value: 'income', label: 'Entrada' }]),
     { name: 'merchant', label: 'Estabelecimento ou origem', placeholder: 'Ex.: Padaria Estrela' }, moneyField('amount', 'Valor (R$)'),
     { name: 'date', label: 'Data', type: 'date', value: today() },
+    sel('source', 'Conta ou cartão', sources, { value: sources[1]?.value ?? '', required: false, hint: 'Conta e cartão de débito mexem no saldo da conta. Crédito entra na fatura.' }),
+    sel('ownerId', 'Dono da compra (só crédito)', [{ value: '', label: 'Eu' }, ...state.people.map((p) => ({ value: p.id, label: p.name }))], { required: false, hint: 'Se outra pessoa usou o seu cartão, escolha quem. A compra vai para a aba dela.' }),
     sel('categoryId', 'Categoria', [{ value: '', label: 'Automática' }, ...state.categories.map((c) => ({ value: c.id, label: c.name }))], { required: false }),
-    ...(state.cards.length ? [sel('cardId', 'Cartão', [{ value: '', label: 'Nenhum' }, ...state.cards.map((c) => ({ value: c.id, label: `${c.brand} •••• ${c.last4}` }))], { required: false })] : []),
-    { name: 'installments', label: 'Parcelas', type: 'number', min: 1, max: 60, value: 1, required: false, hint: 'O valor total é dividido entre os meses.' },
+    { name: 'installments', label: 'Parcelas', type: 'number', min: 1, max: 60, value: 1, required: false, hint: 'Só no cartão de crédito. O valor total é dividido entre os meses.' },
   ], onSubmit: async (v) => {
     const cents = parseMoney(v.amount); if (!cents || cents <= 0) bad('amount', 'Informe um valor maior que zero, como 25,90.');
-    const r = await api.post('/transactions', { type: v.type, merchant: v.merchant, amountCents: cents, date: v.date, categoryId: v.categoryId || null, cardId: v.cardId || null, installments: Number(v.installments) || 1 });
+    const [kind, ref] = v.source ? v.source.split(':') : [];
+    const credit = kind === 'c' && state.cards.find((c) => c.id === ref)?.kind === 'credit';
+    if (v.ownerId && !credit) bad('ownerId', 'O dono da compra só vale para cartão de crédito. Escolha um cartão de crédito em "Conta ou cartão".');
+    if ((Number(v.installments) || 1) > 1 && !credit) bad('installments', 'Parcelar só é possível no cartão de crédito.');
+    if (v.type === 'income' && credit) bad('source', 'Entrada não vai para cartão de crédito. Escolha uma conta.');
+    const r = await api.post('/transactions', { type: v.type, merchant: v.merchant, amountCents: cents, date: v.date, categoryId: v.categoryId || null,
+      accountId: kind === 'a' ? ref : null, cardId: kind === 'c' ? ref : null, ownerId: v.ownerId || null, installments: Number(v.installments) || 1 });
+    await refs();
     toast(r.newNotifications ? 'Transação adicionada. Há um aviso novo.' : 'Transação adicionada.'); loadBell();
   } });
 }
@@ -189,9 +201,9 @@ const screens = {
   },
 
   async transactions() {
-    const f = { q: state.q, categoryId: '', from: '', to: '', offset: 0 }; state.q = ''; const LIMIT = 50;
+    const f = { q: state.q, categoryId: '', ownerId: '', from: '', to: '', offset: 0 };
     const body = h('tbody'); const more = h('button', { class: 'btn o sm', hidden: true }, 'Carregar mais'); const info = h('p', { class: 'sync' });
-    const qs = (offset, limit) => { const p = new URLSearchParams({ limit, offset }); for (const k of ['q', 'categoryId', 'from', 'to']) if (f[k]) p.set(k, f[k]); return p; };
+    const qs = (offset, limit) => { const p = new URLSearchParams({ limit, offset }); for (const k of ['q', 'categoryId','ownerId', 'from', 'to']) if (f[k]) p.set(k, f[k]); return p; };
     const load = async (reset) => {
       if (reset) { f.offset = 0; body.replaceChildren(); }
       const r = await api.get(`/transactions?${qs(f.offset, LIMIT)}`); r.transactions.forEach((t) => body.append(row(t)));
@@ -200,13 +212,14 @@ const screens = {
     const row = (t) => {
       const c = h('select', { class: 'cat-select', 'aria-label': `Categoria de ${t.merchant}`, onchange: async (e) => { try { await api.patch(`/transactions/${t.id}`, { categoryId: e.target.value }); toast('Categoria atualizada. O Fino vai lembrar desse estabelecimento.'); load(true); } catch (err) { toast(err.message, 'error'); e.target.value = t.categoryId; } } },
         state.categories.map((k) => h('option', { value: k.id, selected: k.id === t.categoryId }, k.name)));
-      return h('tr', {}, h('td', {}, ddmm(t.date)), h('td', {}, h('div', { class: 'catcell' }, h('span', { class: 'ic' }, I(catIcon(t.categoryId))), h('span', {}, t.merchant, t.installment && h('small', { class: 'muted' }, ` ${t.installment.no}/${t.installment.total}`)))), h('td', {}, c),
+      return h('tr', {}, h('td', {}, ddmm(t.date)), h('td', {}, h('div', { class: 'catcell' }, h('span', { class: 'ic' }, I(catIcon(t.categoryId))), h('span', {}, t.merchant, t.installment && h('small', { class: 'muted' }, ` ${t.installment.no}/${t.installment.total}`), t.ownerId && h('small', { class: 'muted' }, ` · ${state.people.find((p) => p.id === t.ownerId)?.name ?? ''}`)))), h('td', {}, c),
         h('td', { class: `n2 num ${t.amountCents < 0 ? 'neg' : 'pos'}` }, signed(t.amountCents)),
         h('td', { class: 'n2' }, h('button', { class: 'btn o sm', 'aria-label': `Excluir ${t.merchant}`, onclick: async () => { if (await confirmDialog('Excluir transação?', `${t.merchant}, ${brl(Math.abs(t.amountCents))}. Essa ação não pode ser desfeita.`, 'Excluir')) { try { await api.del(`/transactions/${t.id}`); load(true); } catch (err) { toast(err.message, 'error'); } } } }, 'Excluir')));
     };
     const reload = () => load(true).catch((e) => toast(e.message, 'error'));
     let timer; const search = h('input', { class: 'input', type: 'search', value: f.q, placeholder: 'Buscar estabelecimento', 'aria-label': 'Buscar', oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => { f.q = e.target.value; reload(); }, 250); } });
     const catSel = h('select', { class: 'input', 'aria-label': 'Filtrar por categoria', onchange: (e) => { f.categoryId = e.target.value; reload(); } }, h('option', { value: '' }, 'Todas as categorias'), state.categories.map((c) => h('option', { value: c.id }, c.name)));
+    const ownSel = h('select', { class: 'input', 'aria-label': 'Filtrar por dono da compra', onchange: (e) => { f.ownerId = e.target.value; reload(); } }, h('option', { value: '' }, 'Todas as pessoas'), h('option', { value: 'me' }, 'Só as minhas'), state.people.map((p) => h('option', { value: p.id }, p.name)));
     const from = h('input', { class: 'input', type: 'date', 'aria-label': 'De', onchange: (e) => { f.from = e.target.value; reload(); } }), to = h('input', { class: 'input', type: 'date', 'aria-label': 'Até', onchange: (e) => { f.to = e.target.value; reload(); } });
     const exportCsv = async () => {
       try { const lines = ['Data;Descrição;Categoria;Valor']; for (let off = 0; ; off += 200) { const r = await api.get(`/transactions?${qs(off, 200)}`); r.transactions.forEach((t) => lines.push([t.date, `"${t.merchant.replace(/"/g, '""')}"`, catOf(t.categoryId)?.name ?? '', (t.amountCents / 100).toFixed(2).replace('.', ',')].join(';'))); if (off + 200 >= r.total) break; }
@@ -214,7 +227,7 @@ const screens = {
       } catch (e) { toast(e.message, 'error'); }
     };
     await load(true); more.addEventListener('click', () => load(false));
-    return h('div', {}, h('div', { class: 'tools' }, search, catSel, from, to, h('button', { class: 'btn sm', onclick: () => addTransaction().then((ok) => ok && reload()) }, 'Nova transação'), h('button', { class: 'btn o sm', onclick: importCsv }, 'Importar CSV'), h('button', { class: 'btn o sm', onclick: exportCsv }, 'Exportar CSV')),
+    return h('div', { class: 'tools' }, search, catSel, state.people.length ? ownSel : null, from, to, h('button', { class: 'btn sm', onclick: () => addTransaction().then((ok) => ok && reload()) }, 'Nova transação'), h('button', { class: 'btn o sm', onclick: importCsv }, 'Importar CSV'), h('button', { class: 'btn o sm', onclick: exportCsv }, 'Exportar CSV')),
       h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Data'), h('th', {}, 'Descrição'), h('th', {}, 'Categoria'), h('th', { class: 'n2' }, 'Valor'), h('th', {}))), body)), info, more);
   },
 
@@ -245,20 +258,66 @@ const screens = {
   async tasks() { return soon('Tarefas', 'Aqui ficarão as tarefas que o Fino executa por você, com progresso, arquivos gerados e cartões de aprovação como o do Início. Hoje o Fino só lê os seus dados e responde no chat. Nada é executado sem a sua aprovação.', 'task'); },
   async invest() { return soon('Investimentos', 'Saldo, rendimento e simulação de produtos chegam aqui. O Fino informa números e prazos; não recomenda compra ou venda de investimentos, e toda aplicação ou resgate pedirá a sua confirmação.', 'trend'); },
 
-  async cards() {
+    async cards() {
     const [{ cards }, { accounts }] = await Promise.all([api.get('/cards'), api.get('/accounts')]); state.cards = cards; state.accounts = accounts;
     const KIND = { checking: 'Conta corrente', savings: 'Poupança', credit_card: 'Cartão', investment: 'Investimento' };
-    const card = (c) => { const used = c.limitCents ? Math.min(100, ((c.invoiceCents + c.futureCents) / c.limitCents) * 100) : 0; const bar = h('span'); bar.dataset.w = `${used}%`;
-      return h('div', { class: 'credit' }, h('div', { class: 'brand' }, h('span', {}, c.brand), h('span', { class: 'num' }, brl(c.invoiceCents))), h('div', { class: 'cn num' }, `•••• •••• •••• ${c.last4}`), h('div', {}, h('div', { class: 'progress' }, bar), h('div', { class: 'meta' }, h('span', { class: 'num' }, `Disponível ${brl(c.availableCents)}`), h('span', {}, `Vence ${ddmm(c.dueDate)}`))), h('div', { class: 'meta' }, h('span', { class: 'num' }, `Parcelas futuras ${brl(c.futureCents)}`), h('span', {}, `Fecha dia ${c.closingDay}`))); };
-    const root = h('div', {}, h('div', { class: 'tools' },
-      h('button', { class: 'btn sm', onclick: () => formDialog({ title: 'Novo cartão', fields: [{ name: 'brand', label: 'Bandeira', placeholder: 'Visa' }, { name: 'last4', label: 'Últimos 4 dígitos', inputmode: 'numeric' }, moneyField('limit', 'Limite (R$)'), { name: 'closingDay', label: 'Dia de fechamento', type: 'number', min: 1, max: 31 }, { name: 'dueDay', label: 'Dia de vencimento', type: 'number', min: 1, max: 31 }],
-        onSubmit: async (v) => { const limitCents = parseMoney(v.limit); if (limitCents === null) bad('limit', 'Informe um valor, como 5000,00.'); await api.post('/cards', { brand: v.brand, last4: v.last4, limitCents, closingDay: Number(v.closingDay), dueDay: Number(v.dueDay) }); await refs(); } }).then((ok) => ok && go('cards', false)) }, 'Novo cartão'),
-      h('button', { class: 'btn o sm', onclick: () => formDialog({ title: 'Nova conta', fields: [{ name: 'name', label: 'Nome' }, sel('kind', 'Tipo', Object.entries(KIND).map(([value, label]) => ({ value, label }))), moneyField('balance', 'Saldo atual (R$)', { value: '0,00' })],
+    const accName = (id) => accounts.find((a) => a.id === id)?.name ?? 'sem conta';
+    const card = (c) => {
+      if (c.kind === 'debit') return h('div', { class: 'credit' }, h('div', { class: 'brand' }, h('span', {}, c.brand), h('span', {}, 'Débito')), h('div', { class: 'cn num' }, `•••• •••• •••• ${c.last4}`), h('div', { class: 'meta' }, h('span', {}, `Conta: ${accName(c.accountId)}`)));
+      const used = c.limitCents ? Math.min(100, ((c.invoiceCents + c.futureCents) / c.limitCents) * 100) : 0; const bar = h('span'); bar.dataset.w = `${used}%`;
+      return h('div', { class: 'credit' }, h('div', { class: 'brand' }, h('span', {}, `${c.brand} · Crédito`), h('span', { class: 'num' }, brl(c.invoiceCents))), h('div', { class: 'cn num' }, `•••• •••• •••• ${c.last4}`), h('div', {}, h('div', { class: 'progress' }, bar), h('div', { class: 'meta' }, h('span', { class: 'num' }, `Disponível ${brl(c.availableCents)}`), h('span', {}, `Vence ${ddmm(c.dueDate)}`))), h('div', { class: 'meta' }, h('span', { class: 'num' }, `Parcelas futuras ${brl(c.futureCents)}`), h('span', {}, `Fecha dia ${c.closingDay}`)));
+    };
+    const newCard = () => formDialog({ title: 'Novo cartão', fields: [
+      sel('kind', 'Tipo', [{ value: 'credit', label: 'Crédito' }, { value: 'debit', label: 'Débito' }]),
+      { name: 'brand', label: 'Bandeira', placeholder: 'Visa' }, { name: 'last4', label: 'Últimos 4 dígitos', inputmode: 'numeric' },
+      sel('accountId', 'Conta do cartão (obrigatória no débito)', [{ value: '', label: '—' }, ...accounts.filter((a) => a.kind === 'checking' || a.kind === 'savings').map((a) => ({ value: a.id, label: a.name }))], { required: false }),
+      moneyField('limit', 'Limite (R$), só no crédito', { required: false }), { name: 'closingDay', label: 'Dia de fechamento, só no crédito', type: 'number', min: 1, max: 31, required: false }, { name: 'dueDay', label: 'Dia de vencimento, só no crédito', type: 'number', min: 1, max: 31, required: false }],
+    onSubmit: async (v) => {
+      if (v.kind === 'debit') { if (!v.accountId) bad('accountId', 'Escolha a conta do cartão de débito.'); await api.post('/cards', { kind: 'debit', brand: v.brand, last4: v.last4, accountId: v.accountId }); }
+      else {
+        const limitCents = parseMoney(v.limit); if (limitCents === null) bad('limit', 'Informe o limite, como 5000,00.');
+        if (!v.closingDay) bad('closingDay', 'Informe o dia de fechamento.'); if (!v.dueDay) bad('dueDay', 'Informe o dia de vencimento.');
+        await api.post('/cards', { kind: 'credit', brand: v.brand, last4: v.last4, limitCents, closingDay: Number(v.closingDay), dueDay: Number(v.dueDay) });
+      }
+      await refs();
+    } }).then((ok) => ok && go('cards', false));
+    const adjust = (a) => formDialog({ title: `Ajustar saldo: ${a.name}`, note: 'Informe o saldo real de agora. As próximas transações somam ou subtraem a partir dele.', fields: [moneyField('balance', 'Saldo atual (R$)', { value: (a.balanceCents / 100).toFixed(2).replace('.', ',') })],
+      onSubmit: async (v) => { const c = parseMoney(v.balance); if (c === null) bad('balance', 'Informe um valor, como 1500,00.'); await api.patch(`/accounts/${a.id}`, { balanceCents: c }); await refs(); } }).then((ok) => ok && go('cards', false));
+    const root = h('div', {}, h('div', { class: 'tools' }, h('button', { class: 'btn sm', onclick: newCard }, 'Novo cartão'),
+      h('button', { class: 'btn o sm', onclick: () => formDialog({ title: 'Nova conta', fields: [{ name: 'name', label: 'Nome', placeholder: 'Ex.: Santander' }, sel('kind', 'Tipo', Object.entries(KIND).map(([value, label]) => ({ value, label }))), moneyField('balance', 'Saldo atual (R$)', { value: '0,00' })],
         onSubmit: async (v) => { const balanceCents = parseMoney(v.balance); if (balanceCents === null) bad('balance', 'Informe um valor, como 1500,00.'); await api.post('/accounts', { name: v.name, kind: v.kind, balanceCents }); await refs(); } }).then((ok) => ok && go('cards', false)) }, 'Nova conta')),
     cards.length ? h('div', { class: 'cards-row' }, cards.map(card)) : h('p', { class: 'muted' }, 'Nenhum cartão cadastrado.'), h('h4', { class: 'sec-h' }, 'Contas'),
     table([['Conta'], ['Tipo'], ['Origem'], ['Saldo', 1], ['']], accounts.map((a) => h('tr', {}, h('td', {}, a.name), h('td', {}, KIND[a.kind]), h('td', {}, a.provider === 'manual' ? 'Manual' : a.provider === 'demo' ? 'Exemplo' : 'Open Finance'), h('td', { class: 'n2 num' }, brl(a.balanceCents)),
-      h('td', { class: 'n2' }, h('button', { class: 'btn o sm', onclick: async () => { if (await confirmDialog('Excluir conta?', `“${a.name}”. As transações continuam, sem conta associada.`, 'Excluir')) { try { await api.del(`/accounts/${a.id}`); await refs(); go('cards', false); } catch (e) { toast(e.message, 'error'); } } } }, 'Excluir')))), 'Nenhuma conta cadastrada.'));
+      h('td', { class: 'n2' }, h('div', { class: 'row' }, h('button', { class: 'btn o sm', onclick: () => adjust(a) }, 'Ajustar saldo'), h('button', { class: 'btn o sm', onclick: async () => { if (await confirmDialog('Excluir conta?', `“${a.name}”. As transações continuam, sem conta associada.`, 'Excluir')) { try { await api.del(`/accounts/${a.id}`); await refs(); go('cards', false); } catch (e) { toast(e.message, 'error'); } } } }, 'Excluir'))))), 'Nenhuma conta cadastrada.'));
     queueMicrotask(() => animateIn(root)); return root;
+  },
+
+  async people() {
+    const { people } = await api.get('/people'); state.people = people;
+    const addPerson = () => formDialog({ title: 'Nova pessoa', note: 'Quem usa o seu cartão de crédito. Cada pessoa ganha uma aba com as compras e o total do mês.', submitLabel: 'Adicionar', fields: [{ name: 'name', label: 'Nome' }],
+      onSubmit: async (v) => { await api.post('/people', { name: v.name }); } }).then((ok) => { if (ok) go('people', false); });
+    if (!people.length) return h('div', { class: 'empty' }, h('h2', { class: 'serif' }, 'Quem usa o seu cartão?'), h('p', { class: 'muted' }, 'Cadastre as pessoas. Ao lançar uma compra no cartão de crédito, escolha o dono: a compra vai para a aba dele e você exporta o mês em planilha.'), h('button', { class: 'btn', onclick: addPerson }, 'Cadastrar a primeira pessoa'));
+    const now = new Date(); state.pm ??= `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    if (!people.some((p) => p.id === state.pp)) state.pp = people[0].id;
+    const person = people.find((p) => p.id === state.pp); const [y, m] = state.pm.split('-').map(Number);
+    const from = `${state.pm}-01`, to = `${state.pm}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+    const list = []; for (let off = 0; ; off += 200) { const r = await api.get(`/transactions?ownerId=${person.id}&from=${from}&to=${to}&limit=200&offset=${off}`); list.push(...r.transactions); if (off + 200 >= r.total) break; }
+    list.sort((a, b) => a.date.localeCompare(b.date));
+    const total = list.reduce((s, t) => s - t.amountCents, 0); const parcela = (t) => (t.installment ? `${t.installment.no}/${t.installment.total}` : '');
+    const exportCsv = () => {
+      const q = (x) => `"${String(x).replace(/"/g, '""')}"`; const num = (c) => (c / 100).toFixed(2).replace('.', ',');
+      const lines = ['Data;Descrição;Parcela;Valor', ...list.map((t) => [fmtDate(t.date), q(t.merchant), parcela(t), num(-t.amountCents)].join(';')), `;;Total;${num(total)}`];
+      const a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })), download: `compras-${person.name.toLowerCase().replace(/\s+/g, '-')}-${state.pm}.csv` });
+      document.body.append(a); a.click(); a.remove(); toast(`Planilha de ${person.name} exportada.`);
+    };
+    const mes = new Date(y, m - 1, 15).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    return h('div', {}, h('div', { class: 'tools' }, h('div', { class: 'tabs', role: 'tablist' }, people.map((p) => h('button', { role: 'tab', 'aria-selected': String(p.id === state.pp), onclick: () => { state.pp = p.id; go('people', false); } }, p.name))),
+      h('button', { class: 'btn o sm', onclick: addPerson }, '+ Nova pessoa'),
+      h('input', { class: 'input', type: 'month', value: state.pm, 'aria-label': 'Mês', onchange: (e) => { if (e.target.value) { state.pm = e.target.value; go('people', false); } } })),
+      h('div', { class: 'cd' }, h('small', {}, `Total de ${person.name} em ${mes}`), h('div', { class: 'big num' }, brl(total)), h('p', { class: 'muted' }, 'As parcelas aparecem no mês em que vencem. Essas compras entram na fatura do cartão, mas não nos seus gastos.'),
+        h('div', { class: 'row' }, h('button', { class: 'btn', onclick: exportCsv, disabled: !list.length }, 'Exportar planilha'), h('button', { class: 'btn o', onclick: () => addTransaction().then((ok) => ok && go('people', false)) }, 'Nova compra'),
+          h('button', { class: 'btn danger', onclick: async () => { if (await confirmDialog('Remover pessoa?', `${person.name} sai da lista. Só é possível se não houver compras registradas.`, 'Remover')) { try { await api.del(`/people/${person.id}`); state.pp = null; go('people', false); } catch (e) { toast(e.message, 'error'); } } } }, 'Remover pessoa'))),
+      h('br'), table([['Data'], ['Descrição'], ['Parcela'], ['Valor', 1]], list.map((t) => h('tr', {}, h('td', {}, ddmm(t.date)), h('td', {}, t.merchant), h('td', {}, parcela(t)), h('td', { class: 'n2 num' }, brl(-t.amountCents)))), `Nenhuma compra de ${person.name} em ${mes}.`));
   },
 
   async connections() {
@@ -305,7 +364,7 @@ async function go(name, push = true) {
 }
 const navBtn = ([k, icon, label, isSoon]) => h('button', { class: 'nv', 'data-v': k, onclick: () => go(k) }, I(icon), label, isSoon && h('span', { class: 'soon' }, 'em breve'));
 $('#nv').append(...NAV.map((n) => (n ? navBtn(n) : h('hr'))));
-const MORE = ['cards', 'invest', 'recurring', 'categories', 'tasks', 'connections', 'account', 'help'];
+const MORE = ['cards', 'invest', 'people', 'recurring', 'categories', 'tasks', 'connections', 'account', 'help'];
 $('#bn').append(...[['overview', 'home', 'Início'], ['transactions', 'list', 'Transações'], ['chat', 'chat', 'Chat', 'c'], ['agents', 'bolt', 'Agentes']].map(([k, i, l, c]) => h('button', { 'data-v': k, class: c, onclick: () => go(k) }, I(i), l)),
   h('button', { onclick: () => { const dlg = h('dialog', {}, h('div', { class: 'box' }, h('h2', { class: 'serif' }, 'Mais'), h('div', { class: 'more-list' }, MORE.map((k) => { const n = NAV.find((x) => x && x[0] === k); return h('button', { onclick: () => { dlg.close(); go(k); } }, I(n[1]), n[2]); })), h('div', { class: 'form-actions' }, h('button', { class: 'btn o', onclick: () => dlg.close() }, 'Fechar')))); dlg.addEventListener('close', () => dlg.remove()); document.body.append(dlg); dlg.showModal(); } }, I('dots'), 'Mais'));
 addEventListener('popstate', () => go(location.hash.slice(1), false));

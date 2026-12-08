@@ -54,7 +54,7 @@ export function categorize(db, userId, merchant, description = '') {
 
 export function txFromRow(r, codec) {
   return {
-    id: r.id, accountId: r.account_id, cardId: r.card_id, categoryId: r.category_id, date: r.occurred_on,
+    id: r.id, accountId: r.account_id, cardId: r.card_id, categoryId: r.category_id, ownerId: r.owner_id, date: r.occurred_on,
     amountCents: codec.dec(r.amount_enc, 'transactions', 'amount', r.id),
     description: codec.dec(r.description_enc, 'transactions', 'description', r.id),
     merchant: codec.dec(r.merchant_enc, 'transactions', 'merchant', r.id),
@@ -80,12 +80,13 @@ export function insertTransaction(db, user, input) {
   const categoryId = input.categoryId ?? categorize(db, user.id, input.merchant, input.description);
   const n = input.installments && input.installments > 1 ? input.installments : 1;
   const group = n > 1 ? id() : null;
+  const applyBalance = !!(input.adjustBalance && input.accountId && n === 1); // débito/conta mexem no saldo
   const total = input.amountCents;
   const base = Math.trunc(total / n);
   const remainder = total - base * n; // sobra de centavos vai para a primeira parcela
   const ins = db.prepare(`INSERT INTO transactions (id, user_id, account_id, card_id, category_id, occurred_on, amount_enc,
-    description_enc, merchant_enc, merchant_key, notes_enc, installment_group, installment_no, installments_total)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  description_enc, merchant_enc, merchant_key, notes_enc, installment_group, installment_no, installments_total, owner_id, balance_applied)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const ids = [];
   db.transaction(() => {
     for (let i = 0; i < n; i++) {
@@ -96,10 +97,23 @@ export function insertTransaction(db, user, input) {
         codec.enc(input.description, 'transactions', 'description', tid),
         codec.enc(input.merchant, 'transactions', 'merchant', tid), merchantKey(input.merchant),
         codec.enc(input.notes ?? null, 'transactions', 'notes', tid),
-        group, group ? i + 1 : null, group ? n : null);
+        group, group ? i + 1 : null, group ? n : null, input.ownerId ?? null, applyBalance ? 1 : 0);
     }
+      if (applyBalance) adjustAccountBalance(db, user, input.accountId, total);
   })();
   return ids;
+}
+/** Soma (ou subtrai) centavos do saldo da conta, mantendo o saldo cifrado. */
+export function adjustAccountBalance(db, user, accountId, deltaCents) {
+  const row = db.prepare('SELECT balance_enc FROM accounts WHERE id = ? AND user_id = ?').get(accountId, user.id);
+  if (!row) return;
+  const current = user.codec.dec(row.balance_enc, 'accounts', 'balance', accountId);
+  db.prepare('UPDATE accounts SET balance_enc = ? WHERE id = ?').run(user.codec.enc(current + deltaCents, 'accounts', 'balance', accountId), accountId);
+}
+
+export function loadPeople(db, user) {
+  return db.prepare('SELECT * FROM people WHERE user_id = ? ORDER BY created_at').all(user.id)
+    .map((r) => ({ id: r.id, name: user.codec.dec(r.name_enc, 'people', 'name', r.id) }));
 }
 
 export function loadCategories(db, userId) {
@@ -116,7 +130,7 @@ export function loadAccounts(db, user) {
 
 export function loadCards(db, user) {
   return db.prepare('SELECT * FROM cards WHERE user_id = ?').all(user.id).map((r) => ({
-    id: r.id, brand: r.brand, closingDay: r.closing_day, dueDay: r.due_day, accountId: r.account_id,
+    id: r.id, kind: r.kind, brand: r.brand, closingDay: r.closing_day, dueDay: r.due_day, accountId: r.account_id,
     last4: user.codec.dec(r.last4_enc, 'cards', 'last4', r.id),
     limitCents: user.codec.dec(r.limit_enc, 'cards', 'limit', r.id),
   }));

@@ -8,7 +8,8 @@ export function overview(db, user) {
   const now = today();
   const cats = new Map(loadCategories(db, user.id).map((c) => [c.id, c]));
   const from = monthStart(addMonths(now, -5));
-  const txs = loadTx(db, user, { from, to: now });
+   // Compras de outras pessoas no seu cartão não entram nos seus gastos (só na fatura do cartão).
+  const txs = loadTx(db, user, { from, to: now }).filter((t) => !t.ownerId);
   const months = Array.from({ length: 6 }, (_, i) => addMonths(now, i - 5).slice(0, 7));
   const series = months.map((m) => {
     const t = txs.filter((x) => x.date.startsWith(m));
@@ -95,6 +96,7 @@ function cycle(now, closingDay) {
 export function cards(db, user) {
   const now = today();
   return loadCards(db, user).map((c) => {
+    if (c.kind === 'debit') return { ...c, invoiceCents: 0, futureCents: 0, availableCents: 0, dueDate: null };
     const { start, end } = cycle(now, c.closingDay);
     const all = loadTx(db, user).filter((t) => t.cardId === c.id && t.amountCents < 0);
     const invoice = -sum(all.filter((t) => t.date >= start && t.date <= end).map((t) => t.amountCents));
