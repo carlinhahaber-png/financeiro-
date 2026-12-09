@@ -4,7 +4,7 @@ import { reduced, spark, initHover, toggleTheme, toast as undoToast } from './fx
 import { investScreen } from './invest.js';
 
 const $ = (s) => document.querySelector(s);
-const state = { categories: [], accounts: [], cards: [], people: [], user: { name: '', email: '' }, q: '' };
+const state = { categories: [], accounts: [], cards: [], people: [], user: { name: '', email: '' }, q: '', cardSel: null, cardView: { period: 'open', owner: '' } };
 const NAV = [['overview', 'home', 'Início'], ['chat', 'chat', 'Chat'], ['transactions', 'list', 'Transações'], ['recurring', 'repeat', 'Parcelas e assinaturas'], ['categories', 'tag', 'Categorias'],
   ['agents', 'bolt', 'Agentes'], ['tasks', 'task', 'Tarefas', true], ['cards', 'card', 'Cartões'], ['people', 'user', 'Pessoas no cartão'], ['invest', 'trend', 'Investimentos'], ['connections', 'link', 'Conexões'], null, ['account', 'user', 'Conta'], ['help', 'help', 'Ajuda']];
 const TITLES = Object.fromEntries(NAV.filter(Boolean).map(([k, , l]) => [k, l]));
@@ -41,16 +41,19 @@ function moneyField(name, label, extra = {}) { return { name, label, inputmode: 
 function bad(field, message) { const e = new Error(message); e.details = [{ field, message }]; throw e; }
 const sel = (name, label, options, extra = {}) => ({ name, label, type: 'select', options, ...extra });
 
-function addTransaction() {
+function sourceOptions() {
   const accs = state.accounts.filter((a) => a.kind === 'checking' || a.kind === 'savings');
-  const sources = [{ value: '', label: 'Sem conta (só registrar)' },
+  return [{ value: '', label: 'Sem conta (só registrar)' },
     ...accs.map((a) => ({ value: `a:${a.id}`, label: `Conta: ${a.name} (${brl(a.balanceCents)})` })),
     ...state.cards.map((c) => ({ value: `c:${c.id}`, label: `${c.kind === 'debit' ? 'Débito' : 'Crédito'} •••• ${c.last4} (${c.brand})` }))];
+}
+function addTransaction(opts = {}) {
+  const sources = sourceOptions();
   return formDialog({ title: 'Nova transação', submitLabel: 'Adicionar', fields: [
     sel('type', 'Tipo', [{ value: 'expense', label: 'Gasto' }, { value: 'income', label: 'Entrada' }]),
     { name: 'merchant', label: 'Estabelecimento ou origem', placeholder: 'Ex.: Padaria Estrela' }, moneyField('amount', 'Valor (R$)'),
     { name: 'date', label: 'Data', type: 'date', value: today() },
-    sel('source', 'Conta ou cartão', sources, { value: sources[1]?.value ?? '', required: false, hint: 'Conta e cartão de débito mexem no saldo da conta. Crédito entra na fatura.' }),
+    sel('source', 'Conta ou cartão', sources, { value: opts.source ?? sources[1]?.value ?? '', required: false, hint: 'Conta e cartão de débito mexem no saldo da conta. Crédito entra na fatura.' }),
     sel('ownerId', 'Dono da compra (só crédito)', [{ value: '', label: 'Eu' }, ...state.people.map((p) => ({ value: p.id, label: p.name }))], { required: false, hint: 'Se outra pessoa usou o seu cartão, escolha quem. A compra vai para a aba dela.' }),
     sel('categoryId', 'Categoria', [{ value: '', label: 'Automática' }, ...state.categories.map((c) => ({ value: c.id, label: c.name }))], { required: false }),
     { name: 'installments', label: 'Parcelas', type: 'number', min: 1, max: 60, value: 1, required: false, hint: 'Só no cartão de crédito. O valor total é dividido entre os meses.' },
@@ -67,6 +70,67 @@ function addTransaction() {
     toast(r.newNotifications ? 'Transação adicionada. Há um aviso novo.' : 'Transação adicionada.'); loadBell();
   } });
 }
+/** Edita todos os campos de uma transação. Em compra parcelada, pergunta se a mudança vale para todas as parcelas. */
+function editTransaction(t) {
+  const parcel = !!t.installment;
+  return formDialog({ title: 'Editar transação', submitLabel: 'Salvar alterações', note: parcel ? `Parcela ${t.installment.no} de ${t.installment.total}. Valor e data mudam só esta parcela.` : undefined, fields: [
+    sel('type', 'Tipo', [{ value: 'expense', label: 'Gasto' }, { value: 'income', label: 'Entrada' }], { value: t.amountCents < 0 ? 'expense' : 'income' }),
+    { name: 'merchant', label: 'Estabelecimento ou origem', value: t.merchant },
+    { name: 'description', label: 'Descrição (opcional)', required: false, value: t.description !== t.merchant ? t.description : '' },
+    moneyField('amount', 'Valor (R$)', { value: (Math.abs(t.amountCents) / 100).toFixed(2).replace('.', ',') }),
+    { name: 'date', label: 'Data', type: 'date', value: t.date },
+    sel('source', 'Conta ou cartão', sourceOptions(), { value: t.cardId ? `c:${t.cardId}` : t.accountId ? `a:${t.accountId}` : '', required: false }),
+    sel('ownerId', 'Dono da compra (só crédito)', [{ value: '', label: 'Eu' }, ...state.people.map((p) => ({ value: p.id, label: p.name }))], { value: t.ownerId ?? '', required: false }),
+    sel('categoryId', 'Categoria', [{ value: '', label: 'Sem categoria' }, ...state.categories.map((c) => ({ value: c.id, label: c.name }))], { value: t.categoryId ?? '', required: false }),
+    sel('learn', 'Lembrar a categoria para esse estabelecimento?', [{ value: 'no', label: 'Não, só nesta transação' }, { value: 'yes', label: 'Sim, nas próximas também' }], { required: false }),
+    { name: 'notes', label: 'Observação (opcional)', required: false, value: t.notes ?? '' },
+    ...(parcel ? [sel('scope', 'Nome, categoria, dono, cartão e observação valem para', [{ value: 'group', label: 'Todas as parcelas' }, { value: 'one', label: 'Só esta parcela' }], { required: false })] : [])],
+  onSubmit: async (v) => {
+    const cents = parseMoney(v.amount); if (!cents || cents <= 0) bad('amount', 'Informe um valor maior que zero, como 25,90.');
+    const [kind, ref] = v.source ? v.source.split(':') : []; const credit = kind === 'c' && state.cards.find((c) => c.id === ref)?.kind === 'credit';
+    if (v.ownerId && !credit) bad('ownerId', 'O dono da compra só vale para cartão de crédito. Escolha um cartão de crédito em "Conta ou cartão".');
+    if (v.type === 'income' && credit) bad('source', 'Entrada não vai para cartão de crédito. Escolha uma conta.');
+    if (parcel && !credit) bad('source', 'Compra parcelada só pode ficar em cartão de crédito.');
+    await api.put(`/transactions/${t.id}`, { type: v.type, merchant: v.merchant, description: v.description || undefined, amountCents: cents, date: v.date, categoryId: v.categoryId || null,
+      accountId: kind === 'a' ? ref : null, cardId: kind === 'c' ? ref : null, ownerId: v.ownerId || null, notes: v.notes || null, scope: v.scope ?? 'group', learnCategory: v.learn === 'yes' });
+    await refs(); toast('Transação atualizada.'); loadBell();
+  } });
+}
+const txActions = (t, onChange) => h('div', { class: 'row' },
+  h('button', { class: 'btn o sm', 'aria-label': `Editar ${t.merchant}`, onclick: () => editTransaction(t).then((ok) => ok && onChange()) }, 'Editar'),
+  h('button', { class: 'btn o sm', 'aria-label': `Excluir ${t.merchant}`, onclick: async () => { if (await confirmDialog('Excluir transação?', `${t.merchant}, ${brl(Math.abs(t.amountCents))}. Essa ação não pode ser desfeita.`, 'Excluir')) { try { await api.del(`/transactions/${t.id}`); await refs(); onChange(); } catch (err) { toast(err.message, 'error'); } } } }, 'Excluir'));
+
+/** Painel com as transações do cartão escolhido (todas editáveis). */
+async function cardDetail(c) {
+  if (!c) return null;
+  const v = state.cardView; const credit = c.kind === 'credit'; const rerender = () => go('cards', false, true);
+  const addDay = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const [from, to] = credit ? ({ open: [c.cycleStart, c.cycleEnd], future: [addDay(c.cycleEnd, 1), ''], past: ['', addDay(c.cycleStart, -1)], all: ['', ''] })[v.period] ?? ['', ''] : ['', ''];
+  const p = new URLSearchParams({ cardId: c.id, limit: 200 }); if (from) p.set('from', from); if (to) p.set('to', to); if (v.owner) p.set('ownerId', v.owner);
+  const list = []; for (let off = 0; ; off += 200) { p.set('offset', off); const r = await api.get(`/transactions?${p}`); list.push(...r.transactions); if (off + 200 >= r.total) break; }
+  list.sort((a, b) => a.date.localeCompare(b.date));
+  const body = h('tbody'); const foot = h('p', { class: 'sync' }); let q = '';
+  const draw = () => {
+    const shown = list.filter((t) => !q || `${t.merchant} ${t.description}`.toLowerCase().includes(q));
+    body.replaceChildren(...shown.map((t) => h('tr', {}, h('td', {}, ddmm(t.date)),
+      h('td', {}, h('div', { class: 'catcell' }, h('span', { class: 'ic' }, I(catIcon(t.categoryId))), h('span', {}, t.merchant, t.installment && h('small', { class: 'muted' }, ` ${t.installment.no}/${t.installment.total}`), t.ownerId && h('small', { class: 'muted' }, ` · ${state.people.find((x) => x.id === t.ownerId)?.name ?? ''}`)))),
+      h('td', {}, catOf(t.categoryId)?.name ?? 'Sem categoria'), h('td', { class: `n2 num ${t.amountCents < 0 ? 'neg' : 'pos'}` }, signed(t.amountCents)), h('td', { class: 'n2' }, txActions(t, rerender)))));
+    const total = shown.reduce((s, t) => s - t.amountCents, 0);
+    foot.textContent = shown.length ? `${shown.length} ${shown.length === 1 ? 'transação' : 'transações'} · total ${brl(total)}` : 'Nenhuma transação neste filtro.';
+  };
+  draw();
+  const opt = (k, l, cur) => h('option', { value: k, selected: cur === k }, l);
+  const periodSel = credit && h('select', { class: 'input', 'aria-label': 'Período', onchange: (e) => { v.period = e.target.value; rerender(); } }, opt('open', `Fatura aberta (${ddmm(c.cycleStart)} a ${ddmm(c.cycleEnd)})`, v.period), opt('future', 'Próximas faturas (parcelas futuras)', v.period), opt('past', 'Faturas anteriores', v.period), opt('all', 'Tudo', v.period));
+  const ownerSel = credit && h('select', { class: 'input', 'aria-label': 'Filtrar por dono', onchange: (e) => { v.owner = e.target.value; rerender(); } }, opt('', 'De todas as pessoas', v.owner), opt('me', 'Só as minhas', v.owner), ...state.people.map((x) => opt(x.id, x.name, v.owner)));
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Buscar nesta lista', 'aria-label': 'Buscar nesta lista', oninput: (e) => { q = e.target.value.trim().toLowerCase(); draw(); } });
+  const kp = (label, cents) => h('div', { class: 'cd' }, h('small', {}, label), h('div', { class: 'big num' }, brl(cents)));
+  return h('div', { class: 'cd detail' }, h('div', { class: 'ah' }, h('h4', {}, `Transações do cartão ${c.brand} •••• ${c.last4}${credit ? '' : ` (débito, conta ${state.accounts.find((a) => a.id === c.accountId)?.name ?? '—'})`}`),
+    h('button', { class: 'btn sm', onclick: () => addTransaction({ source: `c:${c.id}` }).then((ok) => ok && rerender()) }, 'Nova transação')),
+    credit && h('div', { class: 'ledger' }, kp('Fatura aberta, total', c.invoiceCents), kp('Só as suas compras', c.ownInvoiceCents), kp('De outras pessoas', c.othersInvoiceCents)),
+    h('div', { class: 'tools' }, periodSel, ownerSel, search),
+    h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Data'), h('th', {}, 'Descrição'), h('th', {}, 'Categoria'), h('th', { class: 'n2' }, 'Valor'), h('th', {}))), body)), foot);
+}
+
 function importCsv() {
   const input = h('input', { type: 'file', accept: '.csv,text/csv' });
   input.addEventListener('change', async () => {
@@ -166,7 +230,13 @@ const screens = {
     const [ov, cardsRes, notes, agentsRes, reqs, tx] = await Promise.all([api.get('/overview'), api.get('/cards'), api.get('/notifications'), api.get('/agents'), api.get('/purchase-requests'), api.get(`/transactions?limit=5&to=${today()}`)]);
     state.cards = cardsRes.cards;
     if (!state.accounts.length && !ov.series.some((s) => s.expenseCents || s.incomeCents)) return emptyState();
-    const next = cardsRes.cards.filter((c) => c.invoiceCents > 0).sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+    const next = cardsRes.cards.filter((c) => c.kind === 'credit' && c.invoiceCents > 0).sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+    const invoiceCard = (c) => {
+      if (!c) return h('div', { class: 'cd' }, h('small', {}, 'Próxima fatura de cartão'), h('div', { class: 'big num' }, 'R$ 0,00'), chip('ok', 'check', 'Nenhuma fatura em aberto'));
+      return h('button', { class: 'cd klink', type: 'button', 'aria-label': `Próxima fatura, só as suas compras: ${brl(c.ownInvoiceCents)}. Ver transações`, onclick: () => { state.cardSel = c.id; state.cardView = { period: 'open', owner: 'me' }; state.focusDetail = true; go('cards'); } },
+        h('small', {}, 'Próxima fatura: só as suas compras'), h('div', { class: 'big num' }, brl(c.ownInvoiceCents)), chip('wn', 'alert', `Vence em ${ddmm(c.dueDate)}`),
+        h('small', { class: 'mt' }, `${c.brand} •••• ${c.last4}${c.othersInvoiceCents ? ` · fatura total ${brl(c.invoiceCents)}, com ${brl(c.othersInvoiceCents)} de outras pessoas` : ''}`), h('small', { class: 'klink-go' }, 'Ver as transações ›'));
+    };
     const bs = ov.balanceSeries; const sk = h('div'); if (bs.length > 1 && Math.max(...bs) !== Math.min(...bs)) sk.innerHTML = spark(bs, 400, 90, 'gbal');
     const maxW = Math.max(1, ...ov.weekly);
     const cats = ov.byCategory; const top = cats.slice(0, 3); const rest = cats.slice(3).reduce((s, c) => s + c.cents, 0); const total = cats.reduce((s, c) => s + c.cents, 0) || 1;
@@ -182,7 +252,7 @@ const screens = {
         h('div', { class: 'cd hb' }, h('small', {}, 'Saldo consolidado nas contas'), h('div', { class: 'big num', 'data-count': ov.balanceCents }, brl(ov.balanceCents)), pctChip(bs.at(-1), bs.at(-2), false, 'vs. mês anterior'), sk),
         h('div', { class: 'k2' },
           h('div', { class: 'cd' }, h('small', {}, `Gastos em ${mo}`), h('div', { class: 'big num' }, brl(ov.monthExpenseCents)), pctChip(ov.monthExpenseCents, ov.previousToDateCents, true, 'vs. mesmo período do mês anterior')),
-          h('div', { class: 'cd' }, h('small', {}, 'Próxima fatura de cartão'), h('div', { class: 'big num' }, next ? brl(next.invoiceCents) : 'R$ 0,00'), next ? chip('wn', 'alert', `Vence em ${ddmm(next.dueDate)}`) : chip('ok', 'check', 'Nenhuma fatura em aberto')))),
+          invoiceCard(next))),
       h('div', { class: 'two' },
         h('div', { class: 'cd' }, h('h4', {}, `Gastos por semana em ${mo}`), h('div', { class: 'bars', role: 'img', 'aria-label': `Gastos por semana: ${ov.weekly.map((v, i) => `semana ${i + 1}, ${brl(v)}`).join('; ')}` },
           ov.weekly.map((v, i) => { const b = h('div', { class: 'bar' }); b.style.height = `${(v / maxW) * 100}%`; return h('div', { class: 'col' }, h('span', { class: 'num' }, brl(v).replace(',00', '')), b, h('span', {}, `Sem ${i + 1}`)); }))),
@@ -215,7 +285,7 @@ const screens = {
         state.categories.map((k) => h('option', { value: k.id, selected: k.id === t.categoryId }, k.name)));
       return h('tr', {}, h('td', {}, ddmm(t.date)), h('td', {}, h('div', { class: 'catcell' }, h('span', { class: 'ic' }, I(catIcon(t.categoryId))), h('span', {}, t.merchant, t.installment && h('small', { class: 'muted' }, ` ${t.installment.no}/${t.installment.total}`), t.ownerId && h('small', { class: 'muted' }, ` · ${state.people.find((p) => p.id === t.ownerId)?.name ?? ''}`)))), h('td', {}, c),
         h('td', { class: `n2 num ${t.amountCents < 0 ? 'neg' : 'pos'}` }, signed(t.amountCents)),
-        h('td', { class: 'n2' }, h('button', { class: 'btn o sm', 'aria-label': `Excluir ${t.merchant}`, onclick: async () => { if (await confirmDialog('Excluir transação?', `${t.merchant}, ${brl(Math.abs(t.amountCents))}. Essa ação não pode ser desfeita.`, 'Excluir')) { try { await api.del(`/transactions/${t.id}`); load(true); } catch (err) { toast(err.message, 'error'); } } } }, 'Excluir')));
+        h('td', { class: 'n2' }, txActions(t, () => load(true))));
     };
     const reload = () => load(true).catch((e) => toast(e.message, 'error'));
     let timer; const search = h('input', { class: 'input', type: 'search', value: f.q, placeholder: 'Buscar estabelecimento', 'aria-label': 'Buscar', oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => { f.q = e.target.value; reload(); }, 250); } });
@@ -284,10 +354,19 @@ const screens = {
     } }).then((ok) => ok && go('cards', false));
     const adjust = (a) => formDialog({ title: `Ajustar saldo: ${a.name}`, note: 'Informe o saldo real de agora. As próximas transações somam ou subtraem a partir dele.', fields: [moneyField('balance', 'Saldo atual (R$)', { value: (a.balanceCents / 100).toFixed(2).replace('.', ',') })],
       onSubmit: async (v) => { const c = parseMoney(v.balance); if (c === null) bad('balance', 'Informe um valor, como 1500,00.'); await api.patch(`/accounts/${a.id}`, { balanceCents: c }); await refs(); } }).then((ok) => ok && go('cards', false));
+    const pick = (c) => {
+      const el = card(c); const choose = () => { state.cardSel = state.cardSel === c.id ? null : c.id; state.cardView = { period: 'open', owner: '' }; go('cards', false, true); };
+      el.classList.add('pick'); if (state.cardSel === c.id) el.classList.add('sel');
+      el.tabIndex = 0; el.setAttribute('role', 'button'); el.setAttribute('aria-pressed', String(state.cardSel === c.id)); el.setAttribute('aria-label', `Cartão ${c.brand} final ${c.last4}. Ver transações`);
+      el.addEventListener('click', choose); el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } }); return el;
+    };
+    if (state.cardSel && !cards.some((c) => c.id === state.cardSel)) state.cardSel = null;
+    const detail = await cardDetail(cards.find((c) => c.id === state.cardSel));
+    if (state.focusDetail) { state.focusDetail = false; setTimeout(() => document.querySelector('.detail')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }), 200); }
     const root = h('div', {}, h('div', { class: 'tools' }, h('button', { class: 'btn sm', onclick: newCard }, 'Novo cartão'),
       h('button', { class: 'btn o sm', onclick: () => formDialog({ title: 'Nova conta', fields: [{ name: 'name', label: 'Nome', placeholder: 'Ex.: Santander' }, sel('kind', 'Tipo', Object.entries(KIND).map(([value, label]) => ({ value, label }))), moneyField('balance', 'Saldo atual (R$)', { value: '0,00' })],
         onSubmit: async (v) => { const balanceCents = parseMoney(v.balance); if (balanceCents === null) bad('balance', 'Informe um valor, como 1500,00.'); await api.post('/accounts', { name: v.name, kind: v.kind, balanceCents }); await refs(); } }).then((ok) => ok && go('cards', false)) }, 'Nova conta')),
-    cards.length ? h('div', { class: 'cards-row' }, cards.map(card)) : h('p', { class: 'muted' }, 'Nenhum cartão cadastrado.'), h('h4', { class: 'sec-h' }, 'Contas'),
+    cards.length ? h('div', { class: 'cards-row' }, cards.map(pick)) : h('p', { class: 'muted' }, 'Nenhum cartão cadastrado.'), detail, h('h4', { class: 'sec-h' }, 'Contas'),
     table([['Conta'], ['Tipo'], ['Origem'], ['Saldo', 1], ['']], accounts.map((a) => h('tr', {}, h('td', {}, a.name), h('td', {}, KIND[a.kind]), h('td', {}, a.provider === 'manual' ? 'Manual' : a.provider === 'demo' ? 'Exemplo' : 'Open Finance'), h('td', { class: 'n2 num' }, brl(a.balanceCents)),
       h('td', { class: 'n2' }, h('div', { class: 'row' }, h('button', { class: 'btn o sm', onclick: () => adjust(a) }, 'Ajustar saldo'), h('button', { class: 'btn o sm', onclick: async () => { if (await confirmDialog('Excluir conta?', `“${a.name}”. As transações continuam, sem conta associada.`, 'Excluir')) { try { await api.del(`/accounts/${a.id}`); await refs(); go('cards', false); } catch (e) { toast(e.message, 'error'); } } } }, 'Excluir'))))), 'Nenhuma conta cadastrada.'));
     queueMicrotask(() => animateIn(root)); return root;
@@ -318,7 +397,7 @@ const screens = {
       h('div', { class: 'cd' }, h('small', {}, `Total de ${person.name} em ${mes}`), h('div', { class: 'big num' }, brl(total)), h('p', { class: 'muted' }, 'As parcelas aparecem no mês em que vencem. Essas compras entram na fatura do cartão, mas não nos seus gastos.'),
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: exportCsv, disabled: !list.length }, 'Exportar planilha'), h('button', { class: 'btn o', onclick: () => addTransaction().then((ok) => ok && go('people', false)) }, 'Nova compra'),
           h('button', { class: 'btn danger', onclick: async () => { if (await confirmDialog('Remover pessoa?', `${person.name} sai da lista. Só é possível se não houver compras registradas.`, 'Remover')) { try { await api.del(`/people/${person.id}`); state.pp = null; go('people', false); } catch (e) { toast(e.message, 'error'); } } } }, 'Remover pessoa'))),
-      h('br'), table([['Data'], ['Descrição'], ['Parcela'], ['Valor', 1]], list.map((t) => h('tr', {}, h('td', {}, ddmm(t.date)), h('td', {}, t.merchant), h('td', {}, parcela(t)), h('td', { class: 'n2 num' }, brl(-t.amountCents)))), `Nenhuma compra de ${person.name} em ${mes}.`));
+      h('br'), table([['Data'], ['Descrição'], ['Parcela'], ['Valor', 1], ['']], list.map((t) => h('tr', {}, h('td', {}, ddmm(t.date)), h('td', {}, t.merchant), h('td', {}, parcela(t)), h('td', { class: 'n2 num' }, brl(-t.amountCents)), h('td', { class: 'n2' }, txActions(t, () => go('people', false, true))))), `Nenhuma compra de ${person.name} em ${mes}.`));
   },
 
   async connections() {
@@ -351,7 +430,8 @@ const emptyState = () => h('div', { class: 'empty' }, h('h1', { class: 'serif' }
 
 // ---------- Navegação ----------
 let token = 0;
-async function go(name, push = true) {
+async function go(name, push = true, keep = false) {
+  const y = scrollY;
   if (!screens[name]) name = 'overview'; const my = ++token;
   document.querySelectorAll('[data-v]').forEach((b) => { if (b.dataset.v === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.title = `${TITLES[name]} · Fino`; if (push) history.pushState(null, '', `#${name}`);
@@ -360,7 +440,7 @@ async function go(name, push = true) {
     if (!state.categories.length) await refs();
     const node = await screens[name](); if (my !== token) return;
     if (name !== 'overview' && name !== 'chat') node.prepend?.(h('h1', { class: 'serif page-h' }, TITLES[name]));
-    view.replaceChildren(node); if (name === 'overview') animateIn(view); scrollTo(0, 0);
+    view.replaceChildren(node); if (name === 'overview') animateIn(view); scrollTo(0, keep ? y : 0);
   } catch (err) { if (my === token) view.replaceChildren(errorPanel(err, () => go(name, false))); }
 }
 const navBtn = ([k, icon, label, isSoon]) => h('button', { class: 'nv', 'data-v': k, onclick: () => go(k) }, I(icon), label, isSoon && h('span', { class: 'soon' }, 'em breve'));

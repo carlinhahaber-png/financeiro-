@@ -231,3 +231,8 @@ td.n2, th.n2 { text-align: right; white-space: nowrap; } tbody tr:last-child td 
 .dn-row { display: flex; gap: 28px; align-items: center; flex-wrap: wrap; }
 .faq { border-bottom: 1px solid var(--ln); padding: 4px 0; } .faq summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; } .faq p { padding: 0 0 12px; }
 .hist li b { display: block; } .cd.at .btn { margin-top: 6px; }
+
+.klink { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; appearance: none; }
+.klink:hover { border-color: var(--g); } .klink small { display: block; } .klink-go { margin-top: 10px; font-weight: 600; color: var(--ink) !important; }
+.credit.pick { cursor: pointer; transition: transform .2s, box-shadow .2s; } .credit.pick:hover { transform: translateY(-3px); } .credit.sel { box-shadow: 0 0 0 3px var(--g); }
+.detail { margin-bottom: 24px; } .detail .ledger { margin: 14px 0; }

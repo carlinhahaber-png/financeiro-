@@ -95,14 +95,18 @@ function cycle(now, closingDay) {
 
 export function cards(db, user) {
   const now = today();
+  const txs = loadTx(db, user); // uma leitura só para todos os cartões
+  const total = (list) => -sum(list.map((t) => t.amountCents));
   return loadCards(db, user).map((c) => {
-    if (c.kind === 'debit') return { ...c, invoiceCents: 0, futureCents: 0, availableCents: 0, dueDate: null };
+    if (c.kind === 'debit') return { ...c, invoiceCents: 0, ownInvoiceCents: 0, othersInvoiceCents: 0, futureCents: 0, availableCents: 0, dueDate: null };
     const { start, end } = cycle(now, c.closingDay);
-    const all = loadTx(db, user).filter((t) => t.cardId === c.id && t.amountCents < 0);
-    const invoice = -sum(all.filter((t) => t.date >= start && t.date <= end).map((t) => t.amountCents));
-    const future = -sum(all.filter((t) => t.date > end).map((t) => t.amountCents));
+    const all = txs.filter((t) => t.cardId === c.id && t.amountCents < 0);
+    const open = all.filter((t) => t.date >= start && t.date <= end);
+    const invoice = total(open), own = total(open.filter((t) => !t.ownerId));
+    const future = total(all.filter((t) => t.date > end));
     const dueMonth = clampDay(addMonths(`${end.slice(0, 7)}-01`, c.dueDay <= c.closingDay ? 1 : 0).slice(0, 7), c.dueDay);
-    return { ...c, cycleStart: start, cycleEnd: end, dueDate: dueMonth, invoiceCents: invoice, futureCents: future,
+    // invoiceCents = o que você paga ao banco (tudo); ownInvoiceCents = só as suas compras; othersInvoiceCents = compras de outras pessoas
+    return { ...c, cycleStart: start, cycleEnd: end, dueDate: dueMonth, invoiceCents: invoice, ownInvoiceCents: own, othersInvoiceCents: invoice - own, futureCents: future,
       availableCents: c.limitCents - invoice - future };
   });
 }

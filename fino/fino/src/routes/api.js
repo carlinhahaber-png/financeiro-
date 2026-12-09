@@ -20,8 +20,13 @@ const txCreate = z.object({
   notes: z.string().max(1000).nullish(), installments: z.number().int().min(1).max(60).optional(),
 });
 const txQuery = z.object({
-  from: date.optional(), to: date.optional(), categoryId: z.string().optional(), ownerId: z.string().optional(), q: z.string().max(80).optional(),
+  from: date.optional(), to: date.optional(), categoryId: z.string().optional(), ownerId: z.string().optional(), cardId: z.string().optional(), q: z.string().max(80).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50), offset: z.coerce.number().int().min(0).default(0),
+});
+const txEdit = z.object({
+  type: z.enum(['expense', 'income']), amountCents: cents, date, merchant: z.string().trim().min(1).max(120), description: z.string().trim().max(240).optional(),
+  categoryId: z.string().nullish(), accountId: z.string().nullish(), cardId: z.string().nullish(), ownerId: z.string().nullish(), notes: z.string().max(1000).nullish(),
+  scope: z.enum(['one', 'group']).default('group'), learnCategory: z.boolean().default(false),
 });
 const norm = (s) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 
@@ -111,9 +116,10 @@ export function apiRoutes(db) {
 
   // Transações
   r.get('/transactions', validate(txQuery, 'query'), (req, res) => {
-    const { from, to, categoryId, ownerId, q, limit, offset } = req.valid.query;
+    const { from, to, categoryId, ownerId, cardId, q, limit, offset } = req.valid.query;
     let list = loadTx(db, req.user, { from, to, categoryId });
     if (ownerId) list = list.filter((t) => (ownerId === 'me' ? !t.ownerId : t.ownerId === ownerId));
+    if (cardId) list = list.filter((t) => t.cardId === cardId);
     if (q) { const n = norm(q); list = list.filter((t) => norm(`${t.merchant} ${t.description}`).includes(n)); }
     res.json({ total: list.length, transactions: list.slice(offset, offset + limit).map(({ merchantKey: _k, ...t }) => t) });
   });
@@ -146,6 +152,44 @@ export function apiRoutes(db) {
           .run(id(), req.user.id, row.merchant_key, categoryId);
         db.prepare('UPDATE transactions SET category_id = ? WHERE user_id = ? AND merchant_key = ?').run(categoryId, req.user.id, row.merchant_key);
       } else db.prepare('UPDATE transactions SET category_id = ? WHERE id = ?').run(categoryId, row.id);
+    })();
+    res.json({ ok: true });
+  });
+  // Edição completa. Em compras parceladas, nome, categoria, dono, cartão e observação valem para todas as parcelas
+  // (scope = 'group') ou só para esta (scope = 'one'); valor e data valem sempre só para esta parcela.
+  r.put('/transactions/:id', validate(txEdit), (req, res) => {
+    const uid = req.user.id; const c = req.user.codec; const b = req.valid.body;
+    const row = owned('transactions', req.params.id, uid);
+    if (b.categoryId) owned('categories', b.categoryId, uid);
+    const card = b.cardId ? owned('cards', b.cardId, uid) : null;
+    const credit = card?.kind === 'credit';
+    let accountId = credit ? null : (b.accountId ?? null);
+    if (card?.kind === 'debit' && card.account_id) accountId = card.account_id; // débito sai da conta do cartão
+    if (accountId) owned('accounts', accountId, uid);
+    if (b.ownerId) { owned('people', b.ownerId, uid); if (!credit) throw badRequest('O dono da compra só vale para cartão de crédito.'); }
+    if (b.type === 'income' && credit) throw badRequest('Entrada não vai para cartão de crédito. Escolha uma conta.');
+    if (row.installment_group && !credit) throw badRequest('Compras parceladas só podem ficar em cartão de crédito.');
+    const amount = b.type === 'expense' ? -b.amountCents : b.amountCents;
+    const oldAmount = c.dec(row.amount_enc, 'transactions', 'amount', row.id);
+    const oldCard = row.card_id ? db.prepare('SELECT kind FROM cards WHERE id = ?').get(row.card_id) : null;
+    const oldQualifies = !!row.account_id && oldCard?.kind !== 'credit';
+    const description = b.description || b.merchant; const key = merchantKey(b.merchant);
+    const others = row.installment_group && b.scope === 'group'
+      ? db.prepare('SELECT id FROM transactions WHERE installment_group = ? AND user_id = ? AND id != ?').all(row.installment_group, uid, row.id).map((x) => x.id) : [];
+    db.transaction(() => {
+      // saldo: devolve o efeito antigo e aplica o novo (transações antigas que nunca mexeram no saldo continuam sem mexer)
+      if (row.balance_applied && row.account_id) adjustAccountBalance(db, req.user, row.account_id, -oldAmount);
+      const applied = !!accountId && !credit && (row.balance_applied === 1 || !oldQualifies) ? 1 : 0;
+      if (applied) adjustAccountBalance(db, req.user, accountId, amount);
+      const setShared = db.prepare('UPDATE transactions SET card_id = ?, category_id = ?, owner_id = ?, merchant_enc = ?, merchant_key = ?, description_enc = ?, notes_enc = ? WHERE id = ?');
+      const shared = (tid) => setShared.run(card?.id ?? null, b.categoryId ?? null, b.ownerId ?? null, c.enc(b.merchant, 'transactions', 'merchant', tid), key,
+        c.enc(description, 'transactions', 'description', tid), c.enc(b.notes || null, 'transactions', 'notes', tid), tid);
+      shared(row.id); for (const tid of others) shared(tid);
+      db.prepare('UPDATE transactions SET account_id = ?, occurred_on = ?, amount_enc = ?, balance_applied = ? WHERE id = ?').run(accountId, b.date, c.enc(amount, 'transactions', 'amount', row.id), applied, row.id);
+      if (b.learnCategory && b.categoryId) {
+        db.prepare('INSERT INTO category_rules (id, user_id, merchant_key, category_id) VALUES (?,?,?,?) ON CONFLICT(user_id, merchant_key) DO UPDATE SET category_id = excluded.category_id').run(id(), uid, key, b.categoryId);
+        db.prepare('UPDATE transactions SET category_id = ? WHERE user_id = ? AND merchant_key = ?').run(b.categoryId, uid, key);
+      }
     })();
     res.json({ ok: true });
   });

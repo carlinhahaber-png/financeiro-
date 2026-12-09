@@ -152,3 +152,33 @@ test('dono da compra: compras de outras pessoas ficam na aba delas e fora dos se
   assert.equal((await c.call('DELETE', `/api/people/${lander}`)).status, 400, 'pessoa com compras não é removida');
   assert.ok(!JSON.stringify(db.prepare('SELECT * FROM people').all()).includes('Lander'), 'nome cifrado');
 });
+
+test('editar transação: valor, tipo e conta atualizam o saldo; parcelas em grupo; cartão filtra', async () => {
+  const c = await signup('editar@teste.com');
+  const acc = (await c.call('POST', '/api/accounts', { name: 'Santander', kind: 'checking', balanceCents: 100000 })).body.id;
+  const acc2 = (await c.call('POST', '/api/accounts', { name: 'Nubank', kind: 'checking', balanceCents: 50000 })).body.id;
+  const bal = async (a) => (await c.call('GET', '/api/accounts')).body.accounts.find((x) => x.id === a).balanceCents;
+  const t = (await c.call('POST', '/api/transactions', { date: '2026-12-01', type: 'expense', amountCents: 10000, merchant: 'Mercado', accountId: acc })).body.ids[0];
+  assert.equal(await bal(acc), 90000);
+  const body = (o) => ({ type: 'expense', amountCents: 10000, date: '2026-12-01', merchant: 'Mercado Central', accountId: acc, ...o });
+  assert.equal((await c.call('PUT', `/api/transactions/${t}`, body({ amountCents: 25000 }))).status, 200);
+  assert.equal(await bal(acc), 75000);
+  await c.call('PUT', `/api/transactions/${t}`, body({ type: 'income', amountCents: 5000 })); assert.equal(await bal(acc), 105000);
+  await c.call('PUT', `/api/transactions/${t}`, body({ type: 'income', amountCents: 5000, accountId: acc2 })); assert.equal(await bal(acc), 100000); assert.equal(await bal(acc2), 55000);
+  const one = (await c.call('GET', '/api/transactions')).body.transactions[0]; assert.equal(one.merchant, 'Mercado Central'); assert.equal(one.amountCents, 5000);
+
+  const card = (await c.call('POST', '/api/cards', { kind: 'credit', brand: 'Visa', last4: '4417', limitCents: 800000, closingDay: 6, dueDay: 13 })).body.id;
+  const lander = (await c.call('POST', '/api/people', { name: 'Lander' })).body.id;
+  const hoje = new Date().toISOString().slice(0, 10);
+  const ids = (await c.call('POST', '/api/transactions', { date: hoje, type: 'expense', amountCents: 30000, merchant: 'Celular', cardId: card, installments: 3 })).body.ids;
+  const edit = (id, o) => c.call('PUT', `/api/transactions/${id}`, { type: 'expense', amountCents: 10000, date: hoje, merchant: 'Celular', cardId: card, ...o });
+  assert.equal((await edit(ids[0], { ownerId: lander, merchant: 'Celular Dell' })).status, 200);
+  const all = (await c.call('GET', `/api/transactions?cardId=${card}`)).body.transactions;
+  assert.equal(all.length, 3); assert.ok(all.every((x) => x.ownerId === lander && x.merchant === 'Celular Dell'), 'dono e nome valem para todas as parcelas');
+  await edit(ids[1], { ownerId: null, scope: 'one' });
+  assert.equal((await c.call('GET', `/api/transactions?cardId=${card}&ownerId=me`)).body.total, 1, 'scope=one muda só uma parcela');
+  assert.equal((await edit(ids[0], { accountId: acc, cardId: null })).status, 400, 'parcelada não vai para conta');
+  assert.equal((await edit(ids[0], { type: 'income' })).status, 400, 'entrada não vai no crédito');
+  const cd = (await c.call('GET', '/api/cards')).body.cards.find((x) => x.id === card);
+  assert.equal(cd.invoiceCents, cd.ownInvoiceCents + cd.othersInvoiceCents); assert.equal(cd.ownInvoiceCents, 10000); assert.equal(cd.othersInvoiceCents, 10000);
+});
