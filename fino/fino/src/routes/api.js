@@ -10,6 +10,7 @@ import { runAgents, BUILTINS, customConfig } from '../services/agents.js';
 import { answer } from '../services/chat.js';
 import { seedDemo } from '../services/demo.js';
 import { investmentRoutes } from './investments.js';
+import { budgetRoutes } from './budget.js';
 
 const date = z.iso.date();
 const cents = z.number().int().min(1).max(100_000_000_000);
@@ -261,6 +262,7 @@ export function apiRoutes(db) {
   r.post('/purchase-requests/:id/undo', decide('pending'));
 
   r.use('/investments', investmentRoutes(db));
+  r.use('/budget', budgetRoutes(db));
 
   // Chat
   r.get('/chat', (req, res) => {

@@ -2,10 +2,11 @@ import { api } from './api.js';
 import { h, I, brl, fmtDate, ddmm, parseMoney, toast, formDialog, confirmDialog, infoDialog, errorPanel } from './ui.js';
 import { reduced, spark, initHover, toggleTheme, toast as undoToast } from './fx.js';
 import { investScreen } from './invest.js';
+import { budgetScreen } from './budget.js';
 
 const $ = (s) => document.querySelector(s);
 const state = { categories: [], accounts: [], cards: [], people: [], user: { name: '', email: '' }, q: '', cardSel: null, cardView: { period: 'open', owner: '' } };
-const NAV = [['overview', 'home', 'Início'], ['chat', 'chat', 'Chat'], ['transactions', 'list', 'Transações'], ['recurring', 'repeat', 'Parcelas e assinaturas'], ['categories', 'tag', 'Categorias'],
+const NAV = [['overview', 'home', 'Início'], ['chat', 'chat', 'Chat'], ['transactions', 'list', 'Transações'], ['recurring', 'repeat', 'Parcelas e assinaturas'], ['categories', 'tag', 'Categorias'], ['budget', 'layers', 'Meu mês'],
   ['agents', 'bolt', 'Agentes'], ['tasks', 'task', 'Tarefas', true], ['cards', 'card', 'Cartões'], ['people', 'user', 'Pessoas no cartão'], ['invest', 'trend', 'Investimentos'], ['connections', 'link', 'Conexões'], null, ['account', 'user', 'Conta'], ['help', 'help', 'Ajuda']];
 const TITLES = Object.fromEntries(NAV.filter(Boolean).map(([k, , l]) => [k, l]));
 const CAT_ICON = { Mercado: 'cart', 'Alimentação': 'food', Transporte: 'car', Moradia: 'house', Assinaturas: 'repeat', 'Saúde': 'heart', Lazer: 'game', 'Educação': 'book', Compras: 'bag', Outros: 'tag', Renda: 'in' };
@@ -327,6 +328,8 @@ const screens = {
   },
 
   async tasks() { return soon('Tarefas', 'Aqui ficarão as tarefas que o Fino executa por você, com progresso, arquivos gerados e cartões de aprovação como o do Início. Hoje o Fino só lê os seus dados e responde no chat. Nada é executado sem a sua aprovação.', 'task'); },
+  async budget() { return budgetScreen({ reload: () => go('budget', false, true) }); },
+
   async invest() { return investScreen({ reload: () => go('invest', false), refs }); },
 
   async cards() {
@@ -445,7 +448,7 @@ async function go(name, push = true, keep = false) {
 }
 const navBtn = ([k, icon, label, isSoon]) => h('button', { class: 'nv', 'data-v': k, onclick: () => go(k) }, I(icon), label, isSoon && h('span', { class: 'soon' }, 'em breve'));
 $('#nv').append(...NAV.map((n) => (n ? navBtn(n) : h('hr'))));
-const MORE = ['cards', 'people', 'invest', 'recurring', 'categories', 'tasks', 'connections', 'account', 'help'];
+const MORE = ['cards', 'people', 'invest', 'recurring', 'budget', 'categories', 'tasks', 'connections', 'account', 'help'];
 $('#bn').append(...[['overview', 'home', 'Início'], ['transactions', 'list', 'Transações'], ['chat', 'chat', 'Chat', 'c'], ['agents', 'bolt', 'Agentes']].map(([k, i, l, c]) => h('button', { 'data-v': k, class: c, onclick: () => go(k) }, I(i), l)),
   h('button', { onclick: () => { const dlg = h('dialog', {}, h('div', { class: 'box' }, h('h2', { class: 'serif' }, 'Mais'), h('div', { class: 'more-list' }, MORE.map((k) => { const n = NAV.find((x) => x && x[0] === k); return h('button', { onclick: () => { dlg.close(); go(k); } }, I(n[1]), n[2]); })), h('div', { class: 'form-actions' }, h('button', { class: 'btn o', onclick: () => dlg.close() }, 'Fechar')))); dlg.addEventListener('close', () => dlg.remove()); document.body.append(dlg); dlg.showModal(); } }, I('dots'), 'Mais'));
 addEventListener('popstate', () => go(location.hash.slice(1), false));

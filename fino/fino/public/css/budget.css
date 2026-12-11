@@ -1,0 +1,9 @@
+.stackbar { display: flex; height: 16px; border-radius: 99px; overflow: hidden; background: var(--ln); margin: 10px 0 12px; }
+.stackbar span { display: block; height: 100%; }
+.legend2 { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--i2); }
+.legend2 i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.plan td small { display: block; color: var(--i2); font-size: 13px; margin-top: 2px; }
+.plan tfoot td { font-weight: 700; border-top: 1.5px solid var(--ink); border-bottom: 0; }
+.tag-s { margin-left: 8px; font-size: 12px; padding: 0 8px; }
+.row.nowrap { flex-wrap: nowrap; justify-content: flex-end; }
+.btn.mv { min-width: 44px; padding: 0; }
